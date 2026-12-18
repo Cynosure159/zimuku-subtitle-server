@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import re
@@ -273,8 +274,8 @@ class DownloadWorkflow:
         if not filename or not content:
             raise DownloadWorkflowError("下载失败，内容为空")
 
-        file_path = self.persist_download(filename, content)
-        save_path, extracted_files = self.prepare_local_artifact(file_path, filename)
+        file_path = await asyncio.to_thread(self.persist_download, filename, content)
+        save_path, extracted_files = await asyncio.to_thread(self.prepare_local_artifact, file_path, filename)
         return DownloadArtifact(
             filename=filename,
             file_path=file_path,

@@ -63,7 +63,7 @@ def _require_task_id(task: SubtitleTask) -> int:
 
 
 @router.post("/", response_model=SubtitleTask)
-async def create_download_task(
+def create_download_task(
     background_tasks: BackgroundTasks,
     session: Session = Depends(get_session),
     payload: Optional[TaskCreateRequest] = Body(default=None),
@@ -100,13 +100,13 @@ async def create_download_task(
 
 
 @router.get("/{task_id}", response_model=SubtitleTask)
-async def get_task_status(task_id: int, session: Session = Depends(get_session)) -> SubtitleTask:
+def get_task_status(task_id: int, session: Session = Depends(get_session)) -> SubtitleTask:
     """查询任务状态"""
     return _require_task(TaskService.get_task(session, task_id))
 
 
 @router.get("/", response_model=TaskListResponse)
-async def list_tasks(
+def list_tasks(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=10, ge=1, le=100),
     status: Optional[str] = Query(default=None),
@@ -118,7 +118,7 @@ async def list_tasks(
 
 
 @router.delete("/{task_id}", response_model=ActionResponse)
-async def delete_task(
+def delete_task(
     task_id: int,
     delete_files: bool = False,
     session: Session = Depends(get_session),
@@ -131,7 +131,7 @@ async def delete_task(
 
 
 @router.post("/{task_id}/retry", response_model=SubtitleTask)
-async def retry_task(
+def retry_task(
     task_id: int, background_tasks: BackgroundTasks, session: Session = Depends(get_session)
 ) -> SubtitleTask:
     """重试失败的任务"""
@@ -146,7 +146,7 @@ async def retry_task(
 
 
 @router.post("/clear-completed", response_model=ActionResponse)
-async def clear_completed_tasks(session: Session = Depends(get_session)) -> ActionResponse:
+def clear_completed_tasks(session: Session = Depends(get_session)) -> ActionResponse:
     """清理已完成的任务记录"""
     cleared = TaskService.clear_completed(session)
     return ActionResponse(message=f"Cleared {cleared} completed tasks", cleared_count=cleared)

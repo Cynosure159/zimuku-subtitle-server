@@ -64,13 +64,13 @@ async def get_task_status() -> dict:
 
 
 @router.get("/paths", response_model=List[MediaPath])
-async def list_media_paths(session: Session = Depends(get_session)) -> List[MediaPath]:
+def list_media_paths(session: Session = Depends(get_session)) -> List[MediaPath]:
     """获取所有媒体库扫描路径"""
     return MediaService.list_paths(session)
 
 
 @router.post("/paths", response_model=MediaPath)
-async def add_media_path(
+def add_media_path(
     path: str,
     path_type: str = Query(default="movie", pattern="^(movie|tv)$"),
     session: Session = Depends(get_session),
@@ -83,7 +83,7 @@ async def add_media_path(
 
 
 @router.delete("/paths/{path_id}", response_model=ActionResponse)
-async def delete_media_path(path_id: int, session: Session = Depends(get_session)) -> ActionResponse:
+def delete_media_path(path_id: int, session: Session = Depends(get_session)) -> ActionResponse:
     """删除媒体库扫描路径"""
     success = MediaService.delete_path(session, path_id)
     if not success:
@@ -92,7 +92,7 @@ async def delete_media_path(path_id: int, session: Session = Depends(get_session
 
 
 @router.patch("/paths/{path_id}", response_model=MediaPath)
-async def update_media_path(
+def update_media_path(
     path_id: int,
     enabled: Optional[bool] = None,
     path_type: Optional[str] = Query(default=None, pattern="^(movie|tv)$"),
@@ -106,7 +106,7 @@ async def update_media_path(
 
 
 @router.get("/files", response_model=List[ScannedFile])
-async def list_scanned_files(
+def list_scanned_files(
     path_type: Optional[str] = Query(default=None, pattern="^(movie|tv)$"),
     offset: int = Query(default=0, ge=0),
     limit: Optional[int] = Query(default=None, ge=1, le=1000),
@@ -131,7 +131,7 @@ def get_media_subtitle_summary(
 
 
 @router.get("/library", response_model=MediaListResponse)
-async def list_media_library(
+def list_media_library(
     level: Literal["movie", "show", "season", "episode"] = Query(default="show"),
     media_type: Optional[Literal["movie", "tv"]] = Query(default=None),
     query: Optional[str] = Query(default=None, min_length=1),
@@ -159,7 +159,7 @@ async def list_media_library(
 
 
 @router.post("/works/allow-no-subtitle", response_model=ActionResponse)
-async def set_work_allow_no_subtitle(
+def set_work_allow_no_subtitle(
     payload: WorkAllowNoSubtitleRequest,
     session: Session = Depends(get_session),
 ) -> ActionResponse:
@@ -178,7 +178,7 @@ async def set_work_allow_no_subtitle(
 
 
 @router.post("/files/{file_id}/auto-match", response_model=TaskTriggerResponse)
-async def auto_match_single_file(
+def auto_match_single_file(
     file_id: int, background_tasks: BackgroundTasks, session: Session = Depends(get_session)
 ) -> TaskTriggerResponse:
     """针对单个视频文件触发全自动搜索、下载与归档逻辑"""
@@ -253,7 +253,7 @@ async def trigger_match(
 
 
 @router.get("/metadata/{file_id}", response_model=MediaMetadataResponse)
-async def get_file_metadata(file_id: int, session: Session = Depends(get_session)) -> MediaMetadataResponse:
+def get_file_metadata(file_id: int, session: Session = Depends(get_session)) -> MediaMetadataResponse:
     """获取媒体文件的元数据（NFO、海报、TXT）。"""
     try:
         return MediaMetadataResponse.model_validate(MetadataService.get_file_metadata(session, file_id))
@@ -262,19 +262,23 @@ async def get_file_metadata(file_id: int, session: Session = Depends(get_session
 
 
 @router.get("/poster")
-async def get_poster(
+def get_poster(
     path: str = Query(..., description="URL-encoded relative poster path"), session: Session = Depends(get_session)
 ):
-    """服务海报图片。"""
+    """服务海报图片（带浏览器强缓存头，避免卡片墙重复校验）。"""
     try:
         poster_path, media_type = MetadataService.resolve_poster(session, path)
     except Exception as exc:
         raise_for_service_error(exc)
-    return FileResponse(poster_path, media_type=media_type)
+    return FileResponse(
+        poster_path,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @router.get("/files/{file_id}/subtitles", response_model=List[ExistingSubtitleResponse])
-async def get_media_subtitles(file_id: int, session: Session = Depends(get_session)) -> List[ExistingSubtitleResponse]:
+def get_media_subtitles(file_id: int, session: Session = Depends(get_session)) -> List[ExistingSubtitleResponse]:
     """获取指定媒体文件的已有字幕列表及其实际语言检测分析。"""
     try:
         subtitles = SubtitleInspectionService.get_existing_subtitles(session, file_id)
@@ -284,7 +288,7 @@ async def get_media_subtitles(file_id: int, session: Session = Depends(get_sessi
 
 
 @router.get("/files/{file_id}/subtitles/content", response_model=SubtitleContentResponse)
-async def get_media_subtitle_content(
+def get_media_subtitle_content(
     file_id: int,
     filename: Optional[str] = Query(default=None, description="字幕文件名，单字幕时可省略"),
     max_lines: int = Query(default=100, ge=0, le=2000, description="读取最大行数/对白数"),
@@ -306,7 +310,7 @@ async def get_media_subtitle_content(
 
 
 @router.post("/files/{file_id}/download-subtitle", response_model=SubtitleTask)
-async def download_subtitle_for_file(
+def download_subtitle_for_file(
     file_id: int,
     payload: FileSubtitleDownloadRequest,
     background_tasks: BackgroundTasks,
@@ -383,7 +387,7 @@ async def check_media_subtitle_alignment(
 
 
 @router.post("/files/{file_id}/restore-subtitle", response_model=SubtitleAlignResponse)
-async def restore_media_subtitle(
+def restore_media_subtitle(
     file_id: int,
     payload: SubtitleRestoreRequest,
     session: Session = Depends(get_session),
@@ -400,7 +404,7 @@ async def restore_media_subtitle(
 
 
 @router.post("/files/{file_id}/subtitles/trash", response_model=SubtitleTrashResponse)
-async def trash_media_subtitle_by_id(
+def trash_media_subtitle_by_id(
     file_id: int,
     payload: Optional[SubtitleTrashRequest] = Body(default=None),
     filename: Optional[str] = Query(default=None, description="字幕文件名（单字幕时可省略）"),
@@ -422,7 +426,7 @@ async def trash_media_subtitle_by_id(
 
 
 @router.post("/subtitles/trash", response_model=SubtitleTrashResponse)
-async def trash_subtitle(
+def trash_subtitle(
     payload: SubtitleTrashRequest,
     session: Session = Depends(get_session),
 ) -> SubtitleTrashResponse:
@@ -440,7 +444,7 @@ async def trash_subtitle(
 
 
 @router.post("/subtitles/trash/restore", response_model=SubtitleTrashRestoreResponse)
-async def restore_trashed_subtitle(
+def restore_trashed_subtitle(
     payload: SubtitleTrashRestoreRequest,
     session: Session = Depends(get_session),
 ) -> SubtitleTrashRestoreResponse:
@@ -460,7 +464,7 @@ async def restore_trashed_subtitle(
 
 
 @router.post("/subtitles/trash/purge", response_model=SubtitleTrashPurgeResponse)
-async def purge_trashed_subtitles(
+def purge_trashed_subtitles(
     payload: Optional[SubtitleTrashPurgeRequest] = Body(default=None),
     session: Session = Depends(get_session),
 ) -> SubtitleTrashPurgeResponse:
@@ -474,7 +478,7 @@ async def purge_trashed_subtitles(
 
 
 @router.get("/subtitles/trash", response_model=SubtitleTrashListResponse)
-async def list_trashed_subtitles(
+def list_trashed_subtitles(
     file_id: Optional[int] = Query(default=None, description="按媒体文件 ID 过滤"),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),

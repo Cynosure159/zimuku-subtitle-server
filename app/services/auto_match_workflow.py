@@ -242,15 +242,18 @@ class AutoMatchWorkflow:
         tmp_dir = self._build_tmp_dir(file_id, attempt_index)
         try:
             archive_path = tmp_dir / filename
-            with open(archive_path, "wb") as file_obj:
-                file_obj.write(content)
+
+            def _write_and_collect() -> List[SubtitleCandidate]:
+                with open(archive_path, "wb") as file_obj:
+                    file_obj.write(content)
+                return self._collect_candidates(
+                    downloaded_path=archive_path,
+                    season=season,
+                    episode=episode,
+                )
 
             season, episode = self._resolve_episode_context(file_context)
-            candidates = self._collect_candidates(
-                downloaded_path=archive_path,
-                season=season,
-                episode=episode,
-            )
+            candidates = await asyncio.to_thread(_write_and_collect)
             if not candidates:
                 return False
 

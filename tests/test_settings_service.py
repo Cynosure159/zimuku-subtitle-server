@@ -112,3 +112,28 @@ def test_set_path_setting_normalizes_to_absolute_path(mock_engine, tmp_path):
 def test_set_numeric_setting_rejects_invalid_value(mock_engine):
     with pytest.raises(ValueError, match="cache_expiry_hours"):
         SettingsService.set_setting("cache_expiry_hours", "0")
+
+
+def test_config_manager_falls_back_to_env_when_db_value_is_empty(mock_engine, monkeypatch):
+    from app.core.config import ConfigManager, SettingKey
+
+    ConfigManager.clear_cache()
+    SettingsService.set_setting(SettingKey.PROXY, "")
+    monkeypatch.setenv("ZIMUKU_PROXY", "http://127.0.0.1:7890")
+
+    assert ConfigManager.get(SettingKey.PROXY) == "http://127.0.0.1:7890"
+
+    # 显式写入非空值后，数据库覆盖环境变量且立即刷新缓存
+    SettingsService.set_setting(SettingKey.PROXY, "http://127.0.0.1:8888")
+    assert ConfigManager.get(SettingKey.PROXY) == "http://127.0.0.1:8888"
+
+
+def test_default_settings_uses_env_override(monkeypatch):
+    from app.core.config import ConfigManager, SettingKey
+
+    monkeypatch.setenv("ZIMUKU_BASE_URL", "https://mirror.zimuku.test")
+    monkeypatch.setenv("ZIMUKU_SCHEDULE_ENABLED", "true")
+    defaults = {item.key: item.value for item in ConfigManager.default_settings()}
+
+    assert defaults[SettingKey.BASE_URL] == "https://mirror.zimuku.test"
+    assert defaults[SettingKey.SCHEDULE_ENABLED] == "true"

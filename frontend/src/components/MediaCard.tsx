@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SidebarItem } from '../types/api';
 
@@ -48,7 +48,7 @@ function PosterImage({ src, alt }: { src: string; alt: string }): React.JSX.Elem
   );
 }
 
-export function MediaCard({ item, selected, onSelect }: MediaCardProps): React.JSX.Element {
+export const MediaCard = memo(function MediaCard({ item, selected, onSelect }: MediaCardProps): React.JSX.Element {
   const { t } = useTranslation();
 
   const isMatched = item.totalCount > 0 && item.hasSubCount === item.totalCount;
@@ -161,4 +161,4 @@ export function MediaCard({ item, selected, onSelect }: MediaCardProps): React.J
       </div>
     </div>
   );
-}
+});

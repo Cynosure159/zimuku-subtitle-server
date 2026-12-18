@@ -3,6 +3,8 @@ import type { ScannedFile, FilterOption, SortOption, SortOrder } from '../types/
 
 export interface BaseMediaGroup {
   title: string;
+  nfoTitle?: string | null;
+  posterPath?: string | null;
   year?: string;
   createdAt?: string;
   hasSubCount: number;
@@ -42,7 +44,6 @@ function addFileToSeasonGroup(seasons: Record<number, ScannedFile[]>, file: Scan
   }
 
   seasons[season].push(file);
-  seasons[season].sort((a, b) => (a.episode || 0) - (b.episode || 0));
 }
 
 function applySearchAndFilter<T extends BaseMediaGroup>(
@@ -50,7 +51,9 @@ function applySearchAndFilter<T extends BaseMediaGroup>(
   searchTerm: string,
   filterOption: FilterOption,
 ): T[] {
-  const searchedGroups = groups.filter(group => matchesSearchTerm(group.title, searchTerm));
+  const searchedGroups = groups.filter(
+    group => matchesSearchTerm(group.title, searchTerm) || (group.nfoTitle ? matchesSearchTerm(group.nfoTitle, searchTerm) : false)
+  );
   return filterGroups(searchedGroups, filterOption);
 }
 
@@ -101,6 +104,8 @@ export function buildMovieGroups(files: ScannedFile[], unknownLabel: string): Mo
     if (!groups.has(title)) {
       groups.set(title, {
         title,
+        nfoTitle: file.nfo_title ?? null,
+        posterPath: file.poster_path ?? null,
         year: file.year ?? undefined,
         files: [],
         createdAt: file.created_at,
@@ -111,6 +116,12 @@ export function buildMovieGroups(files: ScannedFile[], unknownLabel: string): Mo
     }
 
     const group = groups.get(title)!;
+    if (!group.nfoTitle && file.nfo_title) {
+      group.nfoTitle = file.nfo_title;
+    }
+    if (!group.posterPath && file.poster_path) {
+      group.posterPath = file.poster_path;
+    }
     group.files.push(file);
     group.totalCount += 1;
     group.allowNoSubtitle = group.allowNoSubtitle && file.allow_no_subtitle;
@@ -131,6 +142,8 @@ export function buildTvGroups(files: ScannedFile[], unknownLabel: string): TvGro
     if (!groups.has(title)) {
       groups.set(title, {
         title,
+        nfoTitle: file.nfo_title ?? null,
+        posterPath: file.poster_path ?? null,
         year: file.year ?? undefined,
         totalCount: 0,
         hasSubCount: 0,
@@ -144,11 +157,23 @@ export function buildTvGroups(files: ScannedFile[], unknownLabel: string): TvGro
     }
 
     const group = groups.get(title)!;
+    if (!group.nfoTitle && file.nfo_title) {
+      group.nfoTitle = file.nfo_title;
+    }
+    if (!group.posterPath && file.poster_path) {
+      group.posterPath = file.poster_path;
+    }
     addFileToSeasonGroup(group.seasons, file);
     group.totalCount += 1;
     group.allowNoSubtitle = group.allowNoSubtitle && file.allow_no_subtitle;
     if (file.has_subtitle) {
       group.hasSubCount += 1;
+    }
+  }
+
+  for (const group of groups.values()) {
+    for (const seasonFiles of Object.values(group.seasons)) {
+      seasonFiles.sort((a, b) => (a.episode || 0) - (b.episode || 0));
     }
   }
 

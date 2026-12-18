@@ -91,11 +91,30 @@ class SystemService:
     @staticmethod
     def get_logs(lines: int = 100) -> List[str]:
         log_file = SystemService._get_log_file_path()
-        if os.path.exists(log_file):
-            try:
-                with open(log_file, "r", encoding="utf-8") as f:
-                    content = f.readlines()
-                    return content[-lines:]
-            except Exception as e:
-                return [f"Error reading log file: {e}"]
-        return ["Log file not found. Ensure logging is configured to write to app.log"]
+        if not os.path.exists(log_file):
+            return ["Log file not found. Ensure logging is configured to write to app.log"]
+
+        if lines <= 0:
+            return []
+
+        try:
+            # 从文件尾部按块反向读取，避免大日志文件一次性 readlines() 占满内存
+            chunk_size = 8192
+            with open(log_file, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                position = f.tell()
+                buffer = b""
+                newline_count = 0
+
+                while position > 0 and newline_count <= lines:
+                    read_size = min(chunk_size, position)
+                    position -= read_size
+                    f.seek(position)
+                    chunk = f.read(read_size)
+                    buffer = chunk + buffer
+                    newline_count = buffer.count(b"\n")
+
+            decoded = buffer.decode("utf-8", errors="replace")
+            return decoded.splitlines(keepends=True)[-lines:]
+        except Exception as e:
+            return [f"Error reading log file: {e}"]

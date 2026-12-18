@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -172,6 +173,9 @@ class MediaService:
                 item["subtitle_file_count"] = int(file_record.has_subtitle)
                 item["allow_no_subtitle"] = bool(file_record.allow_no_subtitle)
                 item["no_subtitle_allowed_file_count"] = int(file_record.allow_no_subtitle)
+                item["missing_subtitle_file_count"] = int(
+                    not file_record.has_subtitle and not file_record.allow_no_subtitle
+                )
                 grouped[group_key] = item
                 continue
 
@@ -180,14 +184,13 @@ class MediaService:
             existing["subtitle_file_count"] += int(file_record.has_subtitle)
             existing["allow_no_subtitle"] = existing["allow_no_subtitle"] and bool(file_record.allow_no_subtitle)
             existing["no_subtitle_allowed_file_count"] += int(file_record.allow_no_subtitle)
+            existing["missing_subtitle_file_count"] += int(
+                not file_record.has_subtitle and not file_record.allow_no_subtitle
+            )
 
         items = []
         for item in grouped.values():
             item["path_ids"] = sorted(item["path_ids"])
-            # 允许无字幕的文件不计入缺失：它们是有意不配字幕的
-            item["missing_subtitle_file_count"] = (
-                item["file_count"] - item["subtitle_file_count"] - item["no_subtitle_allowed_file_count"]
-            )
             items.append(item)
 
         items.sort(key=lambda item: (item["title"].casefold(), item["season"] or 0, item["episode"] or 0))
@@ -290,11 +293,18 @@ class MediaService:
 
     @staticmethod
     async def run_media_scan_and_match(path_type: Optional[str] = None) -> None:
-        """刷新媒体库文件记录，不执行字幕搜索、下载或移动。"""
+        """刷新媒体库文件记录，不执行字幕搜索、下载或移动。
+
+        全盘扫描涉及大量同步磁盘 IO 与 SQLite 写入，放到工作线程中执行以避免阻塞事件循环。
+        """
         global_task_status.is_scanning = True
         try:
-            with session_scope() as session:
-                MediaScanPipeline(session=session, path_type=path_type).run()
+
+            def _run_scan() -> None:
+                with session_scope() as session:
+                    MediaScanPipeline(session=session, path_type=path_type).run()
+
+            await asyncio.to_thread(_run_scan)
         finally:
             global_task_status.is_scanning = False
 

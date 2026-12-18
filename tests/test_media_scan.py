@@ -317,3 +317,29 @@ async def test_media_scan_avoids_per_file_database_lookups(tmp_path, monkeypatch
     assert len(files) == 20
     # 扫描主流程 4 次常量查询（含「允许无字幕」标记加载）+ 本测试自身 1 次校验查询
     assert exec_calls <= 5
+
+
+@pytest.mark.anyio
+async def test_media_scan_persists_poster_path_and_nfo_year(tmp_path):
+    movie_root = tmp_path / "movies"
+    film_dir = movie_root / "Inception"
+    film_dir.mkdir(parents=True)
+    (film_dir / "Inception.mkv").touch()
+    (film_dir / "poster.jpg").write_bytes(b"\xff\xd8\xff")
+    (film_dir / "movie.nfo").write_text(
+        "<movie><title>盗梦空间</title><year>2010</year></movie>",
+        encoding="utf-8",
+    )
+
+    with Session(engine) as session:
+        session.add(MediaPath(path=str(movie_root), type="movie", enabled=True))
+        session.commit()
+
+    await MediaService.run_media_scan_and_match("movie")
+
+    with Session(engine) as session:
+        record = session.exec(select(ScannedFile).where(ScannedFile.filename == "Inception.mkv")).one()
+
+    assert record.poster_path == "Inception/poster.jpg"
+    assert record.nfo_title == "盗梦空间"
+    assert record.year == "2010"

@@ -1,6 +1,8 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -112,6 +114,32 @@ export function MediaPollingProvider({ children }: { children: ReactNode }) {
     ),
     refetchIntervalInBackground: false,
   });
+
+  // 监听扫描 / 自动匹配任务结束，自动失效文件列表与字幕汇总缓存，避免页面停留在旧的「缺失」状态。
+  const prevStatusRef = useRef<TaskStatus | undefined>(undefined);
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    const curr = statusQuery.data;
+    prevStatusRef.current = curr;
+
+    if (!prev || !curr) {
+      return;
+    }
+
+    const scanFinished = prev.is_scanning && !curr.is_scanning;
+    const fileMatchProgressed = prev.matching_files.length > curr.matching_files.length;
+    const seasonMatchProgressed = prev.matching_seasons.length > curr.matching_seasons.length;
+
+    if (scanFinished || fileMatchProgressed || seasonMatchProgressed) {
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.media.paths() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.media.files('movie') }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.media.files('tv') }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.media.subtitleSummary('movie') }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.media.subtitleSummary('tv') }),
+      ]);
+    }
+  }, [queryClient, statusQuery.data]);
 
   const refreshMovie = useCallback(async (): Promise<void> => {
     await invalidateMediaData(queryClient, 'movie');

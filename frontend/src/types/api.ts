@@ -22,6 +22,8 @@ export interface ScannedFile {
   id: number;
   filename: string;
   extracted_title: string | null;
+  nfo_title?: string | null;
+  poster_path?: string | null;
   file_path: string;
   year?: string | null;
   season?: number | null;
