@@ -1,11 +1,13 @@
 import logging
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .core.observability import configure_logging
 from .db.session import create_db_and_tables
@@ -16,6 +18,27 @@ log_level = os.environ.get("LOG_LEVEL", os.environ.get("UVICORN_LOG_LEVEL", "INF
 configure_logging(log_level)
 logger = logging.getLogger(__name__)
 MCP_HTTP_PATH = normalize_mcp_path(os.environ.get("MCP_HTTP_PATH", "/mcp"))
+ENABLE_MCP = os.environ.get("ZIMUKU_ENABLE_MCP", "true").strip().lower() not in {"false", "0", "no", "off"}
+STATIC_DIR = Path(os.environ.get("ZIMUKU_STATIC_DIR", "/app/static"))
+
+
+class ApiPrefixRewriteMiddleware:
+    """单容器托管前端静态资源时，将 `/api/*` 前缀透明剥离路由至后端 API，无需额外 Nginx 反代。"""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            if path == "/api" or path.startswith("/api/"):
+                rewritten = path[4:] or "/"
+                scope = dict(scope)
+                scope["path"] = rewritten
+                raw_path = scope.get("raw_path")
+                if raw_path is not None:
+                    scope["raw_path"] = rewritten.encode("utf-8")
+        await self.app(scope, receive, send)
 
 
 def _get_mcp_session_manager(app: FastAPI) -> Any:
@@ -24,7 +47,7 @@ def _get_mcp_session_manager(app: FastAPI) -> Any:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """初始化数据库并为当前生命周期创建 MCP session manager。"""
+    """初始化数据库、定时调度与（可选的）MCP session manager。"""
     logger.info("正在初始化数据库表...")
     try:
         create_db_and_tables()
@@ -32,20 +55,22 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"数据库表初始化失败: {e}")
 
-    session_manager = create_session_manager()
-    app.state.mcp_session_manager = session_manager
-
+    from .core.scraper.agent import ZimukuAgent
     from .services.scheduler_service import scheduler_service
 
     scheduler_service.start()
-    async with session_manager.run():
+
+    if ENABLE_MCP:
+        session_manager = create_session_manager()
+        app.state.mcp_session_manager = session_manager
+        async with session_manager.run():
+            yield
+        del app.state.mcp_session_manager
+    else:
         yield
 
     scheduler_service.shutdown()
-    from .core.scraper.agent import ZimukuAgent
-
     await ZimukuAgent.close_shared_clients()
-    del app.state.mcp_session_manager
     logger.info("正在关闭应用...")
 
 
@@ -62,7 +87,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(MCPPathRewriteMiddleware, mcp_path=MCP_HTTP_PATH)
+if ENABLE_MCP:
+    app.add_middleware(MCPPathRewriteMiddleware, mcp_path=MCP_HTTP_PATH)
+
+_has_static_frontend = (STATIC_DIR / "index.html").is_file()
+if _has_static_frontend:
+    app.add_middleware(ApiPrefixRewriteMiddleware)
 
 
 @app.exception_handler(Exception)
@@ -87,7 +117,8 @@ async def handle_mcp_request(scope, receive, send):
     await MCPHTTPApp(manager, MCP_HTTP_PATH)(scope, receive, send)
 
 
-app.mount(MCP_HTTP_PATH, handle_mcp_request)
+if ENABLE_MCP:
+    app.mount(MCP_HTTP_PATH, handle_mcp_request)
 
 
 @app.get("/health", tags=["System"])
@@ -96,6 +127,28 @@ async def health_check():
     return {"status": "ok"}
 
 
-@app.get("/", include_in_schema=False)
-async def root():
-    return {"message": "Welcome to Zimuku Subtitle Server API. Visit /docs for documentation."}
+if _has_static_frontend:
+    assets_dir = STATIC_DIR / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+    @app.get("/", include_in_schema=False)
+    async def serve_spa_root():
+        return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa_fallback(full_path: str):
+        candidate = (STATIC_DIR / full_path).resolve()
+        static_root = STATIC_DIR.resolve()
+        try:
+            candidate.relative_to(static_root)
+            if candidate.is_file():
+                return FileResponse(candidate)
+        except ValueError:
+            pass
+        return FileResponse(STATIC_DIR / "index.html")
+else:
+
+    @app.get("/", include_in_schema=False)
+    async def root():
+        return {"message": "Welcome to Zimuku Subtitle Server API. Visit /docs for documentation."}

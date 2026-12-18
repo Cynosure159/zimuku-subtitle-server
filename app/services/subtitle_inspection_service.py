@@ -117,7 +117,9 @@ def get_subtitle_summary(session: Session, media_type: str) -> dict[int, Subtitl
     """按媒体文件汇总字幕信息（对齐状态 + 语言列表），供卡片墙展示。
 
     仅统计 has_subtitle 的文件；单文件存在多个字幕时对齐状态取最差
-    （misaligned > unknown > aligned），语言取去重后的并集。返回 {file_id: SubtitleSummaryInfo}。
+    （misaligned > unknown > aligned），语言取去重后的并集。
+    语言检测结果按文件签名 (size_bytes, mtime_ns) 持久化到 SubtitleAlignmentState.display_language，
+    缓存命中时跳过读盘与内容分析，将重复查询降至毫秒级。
     """
     record_map = {record.subtitle_path: record for record in session.exec(select(SubtitleAlignmentState)).all()}
 
@@ -126,6 +128,9 @@ def get_subtitle_summary(session: Session, media_type: str) -> dict[int, Subtitl
     ).all()
 
     summary: dict[int, SubtitleSummaryInfo] = {}
+    dirty_records = False
+    now = datetime.now()
+
     for media in files:
         if media.id is None:
             continue
@@ -133,11 +138,60 @@ def get_subtitle_summary(session: Session, media_type: str) -> dict[int, Subtitl
         statuses = []
         languages: list[str] = []
         for sub_path in SubtitleInspectionService._find_related_subtitle_files(Path(media.file_path)):
-            record = record_map.get(str(sub_path))
-            alignment = _resolve_alignment_from_record(record, sub_path) if record is not None else AlignmentStateInfo()
-            statuses.append(alignment.status)
+            path_str = str(sub_path)
+            record = record_map.get(path_str)
+            try:
+                size_bytes, mtime_ns = compute_file_signature(sub_path)
+            except OSError:
+                continue
 
-            language = _detect_subtitle_display_language(sub_path)
+            signature_matches = record is not None and record.size_bytes == size_bytes and record.mtime_ns == mtime_ns
+            if signature_matches and record is not None:
+                statuses.append(record.status)
+            else:
+                statuses.append(ALIGNMENT_STATUS_UNKNOWN)
+
+            if signature_matches and record is not None and record.display_language is not None:
+                language: Optional[str] = record.display_language or None
+            else:
+                filename_hint = SubtitleDetector.infer_language_from_filename(sub_path.name)
+                if filename_hint:
+                    lang_def = SUBTITLE_LANGUAGE_BY_CODE.get(filename_hint)
+                    language = lang_def.display_name if lang_def else filename_hint
+                    # 文件名已含语言标签时无需额外插库；仅在已有对齐记录上顺便回填缓存
+                    if signature_matches and record is not None:
+                        record.display_language = language or ""
+                        record.updated_at = now
+                        session.add(record)
+                        dirty_records = True
+                else:
+                    language = _detect_subtitle_display_language(sub_path)
+                    cached_lang = language or ""
+                    if record is None:
+                        record = SubtitleAlignmentState(
+                            subtitle_path=path_str,
+                            file_id=media.id,
+                            status=ALIGNMENT_STATUS_UNKNOWN,
+                            size_bytes=size_bytes,
+                            mtime_ns=mtime_ns,
+                            display_language=cached_lang,
+                            checked_at=now,
+                            updated_at=now,
+                        )
+                        record_map[path_str] = record
+                    else:
+                        if not signature_matches:
+                            record.status = ALIGNMENT_STATUS_UNKNOWN
+                            record.max_shift_ms = None
+                            record.mean_shift_ms = None
+                            record.size_bytes = size_bytes
+                            record.mtime_ns = mtime_ns
+                        record.file_id = media.id
+                        record.display_language = cached_lang
+                        record.updated_at = now
+                    session.add(record)
+                    dirty_records = True
+
             if language and language not in languages:
                 languages.append(language)
 
@@ -146,6 +200,9 @@ def get_subtitle_summary(session: Session, media_type: str) -> dict[int, Subtitl
                 alignment_status=max(statuses, key=lambda s: _ALIGNMENT_SEVERITY.get(s, 1)),
                 languages=languages,
             )
+
+    if dirty_records:
+        session.commit()
 
     return summary
 

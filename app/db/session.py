@@ -112,9 +112,14 @@ def _migrate_subtitle_task_columns():
 
 
 def _migrate_performance_indexes():
-    """为已有 SQLite 表补齐高频查询索引（仅在对应列存在时创建，兼容旧表迁移测试）。"""
+    """为已有 SQLite 表补齐高频查询索引与持久化缓存列（仅在对应表/列存在时操作）。"""
     if engine.dialect.name != "sqlite":
         return
+
+    with engine.begin() as connection:
+        align_columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(subtitlealignmentstate)")}
+        if align_columns and "display_language" not in align_columns:
+            connection.exec_driver_sql("ALTER TABLE subtitlealignmentstate ADD COLUMN display_language VARCHAR")
 
     table_indexes = {
         "scannedfile": [

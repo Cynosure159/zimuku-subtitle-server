@@ -31,14 +31,18 @@ FROM builder-base AS deps-develop
 COPY requirements.prod.txt requirements.txt ./
 RUN pip install -r requirements.txt
 
-FROM python-base AS runtime-base
+FROM node:22-alpine AS frontend-builder
 
-# ffmpeg 用于音轨对齐；libarchive-tools（bsdtar）用于 RAR 字幕包解压
-RUN apk add --no-cache ffmpeg libarchive-tools
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json* ./
+RUN npm ci --legacy-peer-deps
+COPY frontend/ ./
+RUN npm run build
 
-# 音轨对齐引擎：alass 静态二进制（仅 x86_64；其他架构可通过 ZIMUKU_ALASS_PATH 外挂）
-COPY docker/binaries/alass /usr/local/bin/alass
-RUN chmod +x /usr/local/bin/alass
+FROM python-base AS app-base
+
+# libarchive-tools（bsdtar）用于统一解压 RAR / 7z，无需重型 py7zr C 扩展
+RUN apk add --no-cache libarchive-tools
 
 RUN addgroup -g 1000 -S appgroup && \
     adduser -u 1000 -S -D -h /home/appuser -s /sbin/nologin -G appgroup appuser
@@ -49,7 +53,31 @@ COPY app ./app
 
 RUN mkdir -p /app/storage && chown -R appuser:appgroup /app
 
-EXPOSE 8000 8001
+EXPOSE 8000
+
+# 轻量单容器一体化镜像（含前端静态资源，不含 ffmpeg/alass，原生支持 amd64 & arm64）
+FROM app-base AS standalone
+
+COPY --from=deps-prod /opt/venv /opt/venv
+COPY --from=frontend-builder /frontend/dist /app/static
+
+USER appuser
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# 全功能镜像基底（含 ffmpeg + x86_64 alass 音轨对齐工具；ARM64 自动跳过 x86_64 二进制）
+FROM app-base AS runtime-base
+
+ARG TARGETARCH
+
+RUN apk add --no-cache ffmpeg
+
+COPY docker/binaries/alass /tmp/alass-amd64
+RUN if [ "${TARGETARCH:-amd64}" = "amd64" ]; then \
+        mv /tmp/alass-amd64 /usr/local/bin/alass && chmod +x /usr/local/bin/alass; \
+    else \
+        rm -f /tmp/alass-amd64; \
+    fi
 
 FROM runtime-base AS runtime
 

@@ -1,11 +1,10 @@
 import logging
 import os
+import shutil
 import subprocess
 import zipfile
 from pathlib import Path
 from typing import List, Optional
-
-import py7zr
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +137,18 @@ class ArchiveManager:
         max_files: Optional[int] = None,
         max_total_size: Optional[int] = None,
     ) -> List[str]:
+        # 优先使用系统 bsdtar（libarchive 原生支持 7z），避免生产镜像依赖重型 py7zr 及其 C 扩展；
+        # 仅在本地开发未安装 bsdtar 时延迟回退 py7zr。
+        if shutil.which("bsdtar"):
+            return ArchiveManager._extract_with_bsdtar(
+                file_path, extract_to, "7z", max_files=max_files, max_total_size=max_total_size
+            )
+
+        try:
+            import py7zr
+        except ImportError as exc:
+            raise RuntimeError("解压 7z 需要系统安装 bsdtar（libarchive-tools）或安装 py7zr") from exc
+
         extracted_files = []
         with py7zr.SevenZipFile(file_path, mode="r") as sz:
             archive_entries = sz.list()
@@ -158,7 +169,6 @@ class ArchiveManager:
                 ArchiveManager._resolve_safe_target(extract_to, str(relative_name))
 
             sz.extractall(path=extract_to)
-            # 7z 通常使用 UTF-16 编码，乱码较少，但我们仍记录文件
             extracted_size = 0
             for name in names:
                 full_path = ArchiveManager._resolve_safe_target(extract_to, name)
@@ -172,17 +182,17 @@ class ArchiveManager:
         return extracted_files
 
     @staticmethod
-    def _extract_rar(
+    def _extract_with_bsdtar(
         file_path: str,
         extract_to: str,
+        format_label: str,
         max_files: Optional[int] = None,
         max_total_size: Optional[int] = None,
     ) -> List[str]:
-        # rarfile 库对 7zz/bsdtar 后端的输出解析在此场景不可靠，直接调用 bsdtar（libarchive）解压；
         # 先列出条目做路径安全校验，再整体解压
         list_proc = subprocess.run(["bsdtar", "-tf", file_path], capture_output=True, text=True)
         if list_proc.returncode != 0:
-            raise ValueError(f"Failed to list RAR archive: {list_proc.stderr.strip()}")
+            raise ValueError(f"Failed to list {format_label.upper()} archive: {list_proc.stderr.strip()}")
 
         names = [line.strip() for line in list_proc.stdout.splitlines() if line.strip()]
         file_names = [name for name in names if not name.endswith("/")]
@@ -197,7 +207,7 @@ class ArchiveManager:
 
         extract_proc = subprocess.run(["bsdtar", "-xf", file_path, "-C", extract_to], capture_output=True, text=True)
         if extract_proc.returncode != 0:
-            raise ValueError(f"Failed to extract RAR archive: {extract_proc.stderr.strip()}")
+            raise ValueError(f"Failed to extract {format_label.upper()} archive: {extract_proc.stderr.strip()}")
 
         extracted_files = []
         extracted_size = 0
@@ -208,9 +218,20 @@ class ArchiveManager:
                 if max_total_size is not None and extracted_size > max_total_size:
                     raise ValueError(f"Archive is too large after extraction: {extracted_size} > {max_total_size}")
                 extracted_files.append(str(full_path))
-                logger.info(f"Extracted (rar): {name}")
+                logger.info(f"Extracted ({format_label}): {name}")
 
         return extracted_files
+
+    @staticmethod
+    def _extract_rar(
+        file_path: str,
+        extract_to: str,
+        max_files: Optional[int] = None,
+        max_total_size: Optional[int] = None,
+    ) -> List[str]:
+        return ArchiveManager._extract_with_bsdtar(
+            file_path, extract_to, "rar", max_files=max_files, max_total_size=max_total_size
+        )
 
     @staticmethod
     def is_archive(file_path: str) -> bool:

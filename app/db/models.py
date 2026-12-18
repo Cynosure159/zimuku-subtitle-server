@@ -95,6 +95,7 @@ class SubtitleAlignmentState(SQLModel, table=True):
     mean_shift_ms: Optional[float] = None
     size_bytes: int = 0
     mtime_ns: int = 0
+    display_language: Optional[str] = None  # 缓存字幕展示语言，按文件签名失效，避免 /subtitle-summary 反复读盘分析
     checked_at: datetime = Field(default_factory=datetime.now)
     updated_at: datetime = Field(default_factory=datetime.now)
 
