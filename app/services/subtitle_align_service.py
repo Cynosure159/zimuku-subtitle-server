@@ -42,40 +42,12 @@ class SubtitleAlignService:
         file_id: int,
         filename: Optional[str],
     ) -> tuple[ScannedFile, Path, Path]:
-        media = session.get(ScannedFile, file_id)
-        if media is None:
-            raise LookupError(f"未找到媒体文件 ID: {file_id}")
-
-        video_path = Path(media.file_path)
-        if not video_path.is_file():
-            raise LookupError(f"媒体视频文件不存在: {video_path}")
-
-        subtitle_paths = SubtitleInspectionService._find_related_subtitle_files(video_path)
-        if not subtitle_paths:
-            raise LookupError(f"媒体文件 '{media.filename}' 暂无任何关联字幕")
-
-        target_sub: Optional[Path] = None
-        if filename:
-            safe_name = Path(filename).name
-            if safe_name != filename or ".." in filename or "/" in filename or "\\" in filename:
-                raise ValueError("filename 格式无效")
-
-            for sub_p in subtitle_paths:
-                if sub_p.name == safe_name:
-                    target_sub = sub_p
-                    break
-
-            if target_sub is None:
-                available = [p.name for p in subtitle_paths]
-                raise LookupError(f"未找到指定字幕 '{filename}'。可用字幕: {', '.join(available)}")
-        else:
-            if len(subtitle_paths) == 1:
-                target_sub = subtitle_paths[0]
-            else:
-                available = [p.name for p in subtitle_paths]
-                raise ValueError(f"存在多个关联字幕，请指定具体字幕文件名: {', '.join(available)}")
-
-        return media, video_path, target_sub
+        return SubtitleInspectionService.resolve_media_subtitle(
+            session,
+            file_id,
+            filename,
+            require_video_exists=True,
+        )
 
     @staticmethod
     def _backup_original(target_sub: Path) -> Path:
@@ -191,9 +163,7 @@ class SubtitleAlignService:
         if media is None:
             raise LookupError(f"未找到媒体文件 ID: {file_id}")
 
-        safe_name = Path(filename).name
-        if safe_name != filename or ".." in filename or "/" in filename or "\\" in filename:
-            raise ValueError("filename 格式无效")
+        safe_name = SubtitleInspectionService.validate_subtitle_filename(filename)
 
         video_path = Path(media.file_path)
         subtitle_paths = SubtitleInspectionService._find_related_subtitle_files(video_path)

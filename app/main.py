@@ -42,6 +42,9 @@ async def lifespan(app: FastAPI):
         yield
 
     scheduler_service.shutdown()
+    from .core.scraper.agent import ZimukuAgent
+
+    await ZimukuAgent.close_shared_clients()
     del app.state.mcp_session_manager
     logger.info("正在关闭应用...")
 

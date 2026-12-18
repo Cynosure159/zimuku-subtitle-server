@@ -107,7 +107,21 @@ export function MediaItem({
   };
 
   const handleManualSearch = (): void => {
-    navigate(`/search?q=${encodeURIComponent(getMediaTitle(file))}`);
+    const title = getMediaTitle(file);
+    const params = new URLSearchParams({
+      q: file.nfo_title || title,
+      fileId: String(file.id),
+      type: file.type,
+      title,
+      filename: file.filename,
+    });
+    if (file.season != null) {
+      params.set('season', String(file.season));
+    }
+    if (file.episode != null) {
+      params.set('episode', String(file.episode));
+    }
+    navigate(`/search?${params.toString()}`);
   };
 
   return (

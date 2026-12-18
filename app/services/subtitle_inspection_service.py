@@ -333,6 +333,52 @@ class SubtitleInspectionService:
 
         return results
 
+    @staticmethod
+    def validate_subtitle_filename(filename: str) -> str:
+        """校验字幕文件名，拒绝路径穿越字符。"""
+        safe_name = Path(filename).name
+        if safe_name != filename or ".." in filename or "/" in filename or "\\" in filename:
+            raise SubtitleInvalidRequestError("filename 格式无效")
+        return safe_name
+
+    @classmethod
+    def resolve_media_subtitle(
+        cls,
+        session: Session,
+        file_id: int,
+        filename: Optional[str] = None,
+        *,
+        require_video_exists: bool = False,
+    ) -> tuple[ScannedFile, Path, Path]:
+        """根据 file_id 与可选 filename 安全定位关联字幕文件（单一共享实现）。"""
+        media = session.get(ScannedFile, file_id)
+        if media is None:
+            raise SubtitleNotFoundError(f"未找到媒体文件 ID: {file_id}")
+
+        video_path = Path(media.file_path)
+        if require_video_exists and not video_path.is_file():
+            raise SubtitleNotFoundError(f"媒体视频文件不存在: {video_path}")
+
+        subtitle_paths = cls._find_related_subtitle_files(video_path)
+        if not subtitle_paths:
+            raise SubtitleNotFoundError(f"媒体文件 '{media.filename}' 暂无任何关联字幕")
+
+        if filename:
+            safe_name = cls.validate_subtitle_filename(filename)
+            target_file = next((p for p in subtitle_paths if p.name == safe_name), None)
+            if target_file is None:
+                available = [p.name for p in subtitle_paths]
+                raise SubtitleNotFoundError(f"未找到指定字幕文件 '{filename}'。可用字幕: {', '.join(available)}")
+            return media, video_path, target_file
+
+        if len(subtitle_paths) == 1:
+            return media, video_path, subtitle_paths[0]
+
+        available = [p.name for p in subtitle_paths]
+        raise SubtitleInvalidRequestError(
+            f"存在多个关联字幕，请通过 filename 参数指定其中一个。可用字幕: {', '.join(available)}"
+        )
+
     @classmethod
     def read_subtitle_content(
         cls,
@@ -343,38 +389,7 @@ class SubtitleInspectionService:
         clean_text: bool = True,
     ) -> SubtitleContentResult:
         """读取指定字幕的内容并提供纯文本对白与语言分析。"""
-        media = session.get(ScannedFile, file_id)
-        if media is None:
-            raise SubtitleNotFoundError(f"未找到媒体文件 ID: {file_id}")
-
-        video_path = Path(media.file_path)
-        subtitle_paths = cls._find_related_subtitle_files(video_path)
-        if not subtitle_paths:
-            raise SubtitleNotFoundError(f"媒体文件 '{media.filename}' 暂无任何关联字幕")
-
-        target_file: Path | None = None
-        if filename:
-            # 安全校验 filename
-            safe_name = Path(filename).name
-            if safe_name != filename or ".." in filename or "/" in filename or "\\" in filename:
-                raise SubtitleInvalidRequestError("filename 格式无效")
-
-            for sub_path in subtitle_paths:
-                if sub_path.name == safe_name:
-                    target_file = sub_path
-                    break
-
-            if target_file is None:
-                available = [p.name for p in subtitle_paths]
-                raise SubtitleNotFoundError(f"未找到指定字幕文件 '{filename}'。可用字幕: {', '.join(available)}")
-        else:
-            if len(subtitle_paths) == 1:
-                target_file = subtitle_paths[0]
-            else:
-                available = [p.name for p in subtitle_paths]
-                raise SubtitleInvalidRequestError(
-                    f"存在多个关联字幕，请通过 filename 参数指定其中一个。可用字幕: {', '.join(available)}"
-                )
+        media, _, target_file = cls.resolve_media_subtitle(session, file_id, filename)
 
         suffix = target_file.suffix.lower()
         if suffix == ".sup":

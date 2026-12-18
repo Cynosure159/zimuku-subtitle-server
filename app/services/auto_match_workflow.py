@@ -12,14 +12,13 @@ from sqlmodel import Session, col, or_, select
 
 from ..core.archive import ArchiveManager
 from ..core.config import get_temp_path
+from ..core.constants import SUBTITLE_EXTENSIONS
 from ..core.mediaserver import UnwatchedIndex
 from ..core.observability import log_context
 from ..core.scraper import ZimukuAgent
 from ..db.models import ScannedFile
 
 logger = logging.getLogger(__name__)
-
-SUBTITLE_EXTENSIONS = (".srt", ".ass", ".ssa", ".vtt", ".sub")
 
 
 def normalize_media_title(title: str) -> str:

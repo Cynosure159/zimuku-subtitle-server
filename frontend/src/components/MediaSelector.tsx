@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Film, Tv, ChevronRight, ChevronDown } from 'lucide-react';
+import { Film, Tv, ChevronRight, ChevronDown, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { MediaSelection } from '../api';
 import { useMediaFilesQuery } from '../hooks/queries';
@@ -52,11 +52,19 @@ export default function MediaSelector({
 }: MediaSelectorProps): React.JSX.Element {
   const { t } = useTranslation();
   const [mediaType, setMediaType] = useState<'movie' | 'tv'>(defaultType);
+  const [searchTerm, setSearchTerm] = useState('');
   const [expandedItems, setExpandedItems] = useState<Set<number | string>>(new Set());
   const mediaFilesQuery = useMediaFilesQuery(mediaType);
   const rawData = mediaFilesQuery.data ?? EMPTY_FILES;
   const loading = mediaFilesQuery.isLoading;
-  const mediaItems = useMemo(() => buildMediaSelectorItems(rawData, mediaType), [rawData, mediaType]);
+  const mediaItems = useMemo(() => {
+    const items = buildMediaSelectorItems(rawData, mediaType);
+    const keyword = searchTerm.trim().toLowerCase();
+    if (!keyword) {
+      return items;
+    }
+    return items.filter(item => item.title.toLowerCase().includes(keyword));
+  }, [rawData, mediaType, searchTerm]);
 
   const toggleExpand = (id: number | string): void => {
     setExpandedItems(prev => {
@@ -95,6 +103,17 @@ export default function MediaSelector({
           <Tv className="w-3.5 h-3.5" />
           {t('mediaSelector.tv')}
         </button>
+      </div>
+
+      <div className="relative">
+        <Search className="w-3.5 h-3.5 text-on-surface-variant/60 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={searchTerm}
+          onChange={e => setSearchTerm(e.target.value)}
+          placeholder={t('page.search.placeholder')}
+          className="w-full bg-surface-container border border-outline-variant/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-on-surface placeholder:text-outline/50 outline-none focus:border-primary/40 transition-colors"
+        />
       </div>
 
       <div className="max-h-48 overflow-y-auto custom-scrollbar pr-0.5">

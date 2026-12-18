@@ -10,7 +10,6 @@ import { useMediaGrouping, type MovieGroup, type TvGroup } from './useMediaGroup
 import { useMediaPolling } from './useMediaPolling';
 import { useMediaSubtitleSummaryQuery, useTriggerMediaMatchMutation } from './queries';
 import { queryKeys } from '../lib/queryKeys';
-import { useUIStore } from '../stores/useUIStore';
 import type { SidebarItem } from '../types/api';
 import {
   buildSidebarItem,
@@ -29,7 +28,7 @@ import {
   getTotalEpisodesCount,
 } from '../selectors/mediaBrowser';
 
-const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
+const DEFAULT_SORT_OPTION: SortOption = 'name';
 
 interface BaseControllerOptions {
   unknownLabel: string;
@@ -59,8 +58,6 @@ interface BaseMediaBrowserController<TGroup extends MovieGroup | TvGroup> {
   setFilterOption: (option: FilterOption) => void;
   handleRefresh: () => Promise<void>;
   status: ReturnType<typeof useMediaPolling>['status'];
-  sidebarOpen: boolean;
-  toggleSidebar: () => void;
   setIsScanningOptimistic: ReturnType<typeof useMediaPolling>['setIsScanningOptimistic'];
   setMatchingFileOptimistic: ReturnType<typeof useMediaPolling>['setMatchingFileOptimistic'];
   setMatchingSeasonOptimistic: ReturnType<typeof useMediaPolling>['setMatchingSeasonOptimistic'];
@@ -80,20 +77,6 @@ interface TvBrowserController extends BaseMediaBrowserController<TvGroup> {
   totalEpisodesCount: number;
   isSelectedSeasonMatching: boolean;
   isSelectedSeriesAligning: boolean;
-}
-
-function useKeepDesktopSidebarOpen(toggleSidebar: () => void) {
-  useEffect(() => {
-    const mediaQuery = window.matchMedia(DESKTOP_MEDIA_QUERY);
-    const handleChange = (event: MediaQueryListEvent) => {
-      if (event.matches && !useUIStore.getState().sidebarOpen) {
-        toggleSidebar();
-      }
-    };
-
-    mediaQuery.addEventListener('change', handleChange);
-    return () => mediaQuery.removeEventListener('change', handleChange);
-  }, [toggleSidebar]);
 }
 
 function useSidebarEntries<TGroup extends MovieGroup | TvGroup>(groups: TGroup[]) {
@@ -124,14 +107,11 @@ export function useMediaBrowserController(
   } = useMediaPolling(type);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedTitle, setSelectedTitle] = useState<string | null>(null);
-  const [sortOption, setSortOption] = useState<SortOption>('name');
+  const [sortOption, setSortOption] = useState<SortOption>(DEFAULT_SORT_OPTION);
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
   const [filterOption, setFilterOption] = useState<FilterOption>('all');
   const [selectedSeason, setSelectedSeason] = useState(1);
-  const { sidebarOpen, toggleSidebar } = useUIStore();
   const triggerMediaMatchMutation = useTriggerMediaMatchMutation();
-
-  useKeepDesktopSidebarOpen(toggleSidebar);
 
   const groupedItems = useMediaGrouping(
     files,
@@ -339,8 +319,6 @@ export function useMediaBrowserController(
       setFilterOption,
       handleRefresh,
       status,
-      sidebarOpen,
-      toggleSidebar,
       setIsScanningOptimistic,
       setMatchingFileOptimistic,
       setMatchingSeasonOptimistic,
@@ -365,8 +343,6 @@ export function useMediaBrowserController(
     setFilterOption,
     handleRefresh,
     status,
-    sidebarOpen,
-    toggleSidebar,
     setIsScanningOptimistic,
     setMatchingFileOptimistic,
     setMatchingSeasonOptimistic,

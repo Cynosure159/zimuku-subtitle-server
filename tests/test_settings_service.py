@@ -14,9 +14,13 @@ test_engine = create_engine(sqlite_url, connect_args={"check_same_thread": False
 
 @pytest.fixture(name="session")
 def session_fixture():
+    from app.core.config import ConfigManager
+
     SQLModel.metadata.create_all(test_engine)
+    ConfigManager.clear_cache()
     with Session(test_engine) as session:
         yield session
+    ConfigManager.clear_cache()
     SQLModel.metadata.drop_all(test_engine)
 
 
@@ -137,3 +141,36 @@ def test_default_settings_uses_env_override(monkeypatch):
 
     assert defaults[SettingKey.BASE_URL] == "https://mirror.zimuku.test"
     assert defaults[SettingKey.SCHEDULE_ENABLED] == "true"
+
+
+def test_batch_update_settings_validates_all_before_saving(mock_engine):
+    from fastapi import HTTPException
+
+    from app.api.schemas import SettingsBatchUpdateRequest, SettingUpdateRequest
+    from app.api.settings import batch_update_settings
+
+    # 第二条非法时，第一条也不应被写入（防止半更新）
+    with pytest.raises(HTTPException) as exc_info:
+        batch_update_settings(
+            SettingsBatchUpdateRequest(
+                items=[
+                    SettingUpdateRequest(key="proxy", value="http://127.0.0.1:7890"),
+                    SettingUpdateRequest(key="cache_expiry_hours", value="0"),
+                ]
+            )
+        )
+    assert exc_info.value.status_code == 400
+    assert SettingsService.get_setting("proxy") is None
+
+    # 全部合法时一次性写入
+    result = batch_update_settings(
+        SettingsBatchUpdateRequest(
+            items=[
+                SettingUpdateRequest(key="proxy", value="http://127.0.0.1:7890"),
+                SettingUpdateRequest(key="cache_expiry_hours", value="12"),
+            ]
+        )
+    )
+    assert len(result) == 2
+    assert SettingsService.get_setting("proxy") == "http://127.0.0.1:7890"
+    assert SettingsService.get_setting("cache_expiry_hours") == "12"

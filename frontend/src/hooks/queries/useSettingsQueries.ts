@@ -5,7 +5,7 @@ import {
   type QueryClient,
   type UseQueryOptions,
 } from '@tanstack/react-query';
-import { listSettings, testMediaServerConnection, updateSetting } from '../../api';
+import { batchUpdateSettings, listSettings, testMediaServerConnection, updateSetting } from '../../api';
 import { queryKeys } from '../../lib/queryKeys';
 import type { Setting } from '../../types/api';
 
@@ -32,6 +32,18 @@ export function useUpdateSettingMutation() {
   return useMutation({
     mutationFn: ({ key, value, description }: { key: string; value: string; description?: string }) =>
       updateSetting(key, value, description),
+    onSuccess: async () => {
+      await invalidateSettingsQuery(queryClient);
+    },
+  });
+}
+
+export function useBatchUpdateSettingsMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (items: Array<{ key: string; value: string; description?: string }>) =>
+      batchUpdateSettings(items),
     onSuccess: async () => {
       await invalidateSettingsQuery(queryClient);
     },

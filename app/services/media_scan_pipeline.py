@@ -7,14 +7,13 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set
 
 from sqlmodel import Session, col, select
 
+from ..core.constants import SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS
 from ..core.metadata import find_nfo_file, find_poster, parse_nfo
-from ..core.utils import SUBTITLE_EXTENSIONS, parse_media_filename
+from ..core.utils import parse_media_filename
 from ..db.models import MediaPath, ScannedFile
 from .auto_match_workflow import normalize_media_title
 
 logger = logging.getLogger(__name__)
-
-VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".ts", ".rmvb"}
 
 
 @dataclass

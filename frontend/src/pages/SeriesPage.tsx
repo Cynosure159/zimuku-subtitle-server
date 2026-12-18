@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { useTranslation } from 'react-i18next';
 import { alignSeriesSubtitles, autoMatchFile, matchTVSeason } from '../api';
@@ -136,8 +137,18 @@ export default function SeriesPage() {
               ))}
             </div>
           ) : (
-            <div className="text-center text-sm text-on-surface-variant font-label py-10 opacity-70">
-              {t('page.series.noSeries')}
+            <div className="flex flex-col items-center justify-center gap-4 py-16 text-center">
+              <span className="material-symbols-outlined text-5xl text-outline/60">tv</span>
+              <p className="text-sm text-on-surface-variant font-label opacity-80">{t('page.series.noSeries')}</p>
+              {!searchTerm && filterOption === 'all' && (
+                <Link
+                  to="/settings"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 text-primary hover:bg-primary/25 border border-primary/25 text-xs font-headline font-bold transition-colors"
+                >
+                  <span className="material-symbols-outlined text-base">folder_open</span>
+                  {t('page.settings.digitalLibraries')}
+                </Link>
+              )}
             </div>
           )}
         </div>

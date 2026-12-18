@@ -9,14 +9,14 @@ from typing import List, Optional
 
 from ..core.archive import ArchiveManager
 from ..core.config import get_download_path
+from ..core.constants import SUBTITLE_EXTENSION_TUPLE as SUBTITLE_EXTENSIONS
+from ..core.constants import VIDEO_EXTENSIONS
 from ..core.scraper import ZimukuAgent
 from ..core.subtitle_detector import SubtitleDetector
 from ..core.subtitle_languages import SUBTITLE_LANGUAGE_BY_CODE
 from ..db.models import SubtitleTask
 
 logger = logging.getLogger(__name__)
-
-SUBTITLE_EXTENSIONS = (".srt", ".ass", ".ssa", ".sub", ".sup")
 
 
 class DownloadWorkflowError(Exception):
@@ -107,17 +107,7 @@ class SubtitleFileSelector:
 
 
 class SubtitleMover:
-    VIDEO_EXTENSIONS = (
-        ".mp4",
-        ".mkv",
-        ".avi",
-        ".wmv",
-        ".mov",
-        ".ts",
-        ".flv",
-        ".webm",
-        ".m4v",
-    )
+    VIDEO_EXTENSIONS = tuple(VIDEO_EXTENSIONS)
 
     @classmethod
     def resolve_target_directory(cls, task: SubtitleTask) -> Optional[str]:

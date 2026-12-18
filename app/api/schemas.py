@@ -64,6 +64,10 @@ class SettingUpdateRequest(BaseModel):
     description: Optional[str] = None
 
 
+class SettingsBatchUpdateRequest(BaseModel):
+    items: list[SettingUpdateRequest] = Field(min_length=1)
+
+
 class ScheduleStatusResponse(BaseModel):
     enabled: bool
     cron: str

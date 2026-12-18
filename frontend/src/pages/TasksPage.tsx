@@ -75,7 +75,12 @@ export default function TasksPage() {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const tasksQuery = useTasksQuery({
-    refetchInterval: 3000,
+    refetchInterval: query => {
+      const items = query.state.data?.items ?? [];
+      const hasRunning = items.some(item => item.status === 'pending' || item.status === 'downloading');
+      return hasRunning ? 3000 : 15000;
+    },
+    refetchIntervalInBackground: false,
   });
   const deleteTaskMutation = useDeleteTaskMutation();
   const retryTaskMutation = useRetryTaskMutation();
