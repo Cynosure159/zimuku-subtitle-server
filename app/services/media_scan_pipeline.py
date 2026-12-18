@@ -67,6 +67,11 @@ class MediaScanPipeline:
         self.reconcile_records(discovered_files, existing_records, flagged_work_keys)
         self.session.commit()
 
+        # 扫描完成后主动失效字幕汇总内存缓存，避免扫描前缓存的旧/空结果在 60s TTL 内持续生效
+        from .subtitle_inspection_service import invalidate_subtitle_summary_cache
+
+        invalidate_subtitle_summary_cache()
+
     @staticmethod
     def build_work_key(media_type: str, title: Optional[str], filename: str) -> tuple[str, str]:
         """作品级标记键：媒体类型 + 规范化标题（与去年份标题的匹配口径一致）。"""
