@@ -12,7 +12,8 @@
       "title": "Search Subtitles",
       "placeholder": "Enter name...",
       "button": "Search",
-      "noResults": "No results for current filter"
+      "noResults": "No results for current filter",
+      "unlinkTarget": "Unlink target file"
     },
     "movies": {
       "title": "Movie Management",
@@ -212,6 +213,7 @@
     "selectLanguage": "Select Language",
     "format": "Format",
     "selectTargetMedia": "Select Target Media",
+    "changeTargetFile": "Change target file",
     "advancedOptions": "Advanced Options",
     "customPathPlaceholder": "Or enter custom path...",
     "customPathNote": "If left empty, the selected media path above will be used",
@@ -272,6 +274,7 @@
     "restoring": "Restoring...",
     "restoreConfirm": "Are you sure you want to restore '{{filename}}' to its original unaligned version?",
     "noSubtitles": "No associated subtitles found for this video",
+    "loadingDetail": "Loading subtitle info...",
     "alignSuccess": "Subtitle aligned successfully!",
     "restoreSuccess": "Restored to original subtitle!",
     "toolUnavailable": "Alignment tool unavailable (please ensure ffmpeg and alass are installed)",

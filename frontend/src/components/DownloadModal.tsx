@@ -213,7 +213,7 @@ export default function DownloadModal({
                   onClick={() => setUsePresetFile(false)}
                   className="text-xs text-primary hover:underline font-medium"
                 >
-                  更换目标文件
+                  {t('download.changeTargetFile')}
                 </button>
               )}
             </div>

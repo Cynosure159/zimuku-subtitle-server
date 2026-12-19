@@ -173,7 +173,7 @@ export function SubtitleManagerModal({
         {loading ? (
           <div className="py-8 flex flex-col items-center justify-center text-on-surface-variant gap-2">
             <span className="material-symbols-outlined text-2xl animate-spin">sync</span>
-            <span className="text-xs">加载字幕信息...</span>
+            <span className="text-xs">{t('subtitles.loadingDetail')}</span>
           </div>
         ) : subtitles.length === 0 ? (
           <div className="py-8 text-center text-on-surface-variant text-xs">

@@ -112,7 +112,7 @@ export default function SearchPage() {
               <button
                 onClick={() => setTargetFile(null)}
                 className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors shrink-0"
-                title="取消关联目标文件"
+                title={t('page.search.unlinkTarget')}
               >
                 <X className="w-4 h-4" />
               </button>

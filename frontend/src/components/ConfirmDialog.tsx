@@ -20,7 +20,7 @@ export default function ConfirmDialog({
 }: ConfirmDialogProps): React.JSX.Element | null {
   const { t } = useTranslation();
   return (
-    <Modal isOpen={isOpen} onClose={onCancel} title={title ?? t('common.confirm')}>
+    <Modal isOpen={isOpen} onClose={onCancel} title={title ?? t('action.confirm')}>
       <div className="flex flex-col gap-5">
         <p className="text-sm text-on-surface-variant leading-relaxed whitespace-pre-line">{message}</p>
         <div className="flex items-center justify-end gap-2">
@@ -28,7 +28,7 @@ export default function ConfirmDialog({
             onClick={onCancel}
             className="px-4 py-2 rounded-xl bg-surface-container-highest/60 hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface text-sm font-bold transition-all"
           >
-            {t('common.cancel')}
+            {t('action.cancel')}
           </button>
           <button
             onClick={onConfirm}
@@ -38,7 +38,7 @@ export default function ConfirmDialog({
                 : 'px-4 py-2 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 text-sm font-bold transition-all'
             }
           >
-            {t('common.confirm')}
+            {t('action.confirm')}
           </button>
         </div>
       </div>
