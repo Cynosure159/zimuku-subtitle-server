@@ -10,6 +10,10 @@ import { useMediaGrouping, type MovieGroup, type TvGroup } from './useMediaGroup
 import { useMediaPolling } from './useMediaPolling';
 import { useMediaSubtitleSummaryQuery, useTriggerMediaMatchMutation } from './queries';
 import { queryKeys } from '../lib/queryKeys';
+import {
+  readMediaSortPreference,
+  writeMediaSortPreference,
+} from '../lib/mediaSortPreference';
 import type { SidebarItem } from '../types/api';
 import {
   buildSidebarItem,
@@ -27,8 +31,6 @@ import {
   type SidebarEntry,
   getTotalEpisodesCount,
 } from '../selectors/mediaBrowser';
-
-const DEFAULT_SORT_OPTION: SortOption = 'name';
 
 interface BaseControllerOptions {
   unknownLabel: string;
@@ -107,8 +109,13 @@ export function useMediaBrowserController(
   } = useMediaPolling(type);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedTitle, setSelectedTitle] = useState<string | null>(null);
-  const [sortOption, setSortOption] = useState<SortOption>(DEFAULT_SORT_OPTION);
-  const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
+  // 电影与剧集分别从各自的 localStorage key 恢复上次排序，首次渲染即生效。
+  const [sortOption, setSortOption] = useState<SortOption>(
+    () => readMediaSortPreference(type).sortOption
+  );
+  const [sortOrder, setSortOrder] = useState<SortOrder>(
+    () => readMediaSortPreference(type).sortOrder
+  );
   const [filterOption, setFilterOption] = useState<FilterOption>('all');
   const [selectedSeason, setSelectedSeason] = useState(1);
   const triggerMediaMatchMutation = useTriggerMediaMatchMutation();
@@ -281,13 +288,17 @@ export function useMediaBrowserController(
   }, [selectedTvItem, status, type]);
 
   const handleSortChange = (option: SortOption) => {
-    if (option === sortOption) {
-      setSortOrder(current => (current === 'asc' ? 'desc' : 'asc'));
-      return;
-    }
+    const nextOrder: SortOrder =
+      option === sortOption
+        ? sortOrder === 'asc'
+          ? 'desc'
+          : 'asc'
+        : getDefaultSortOrder(option);
 
     setSortOption(option);
-    setSortOrder(getDefaultSortOrder(option));
+    setSortOrder(nextOrder);
+    // 立即持久化，确保刷新/重开页面后仍保持用户手动选择的字段与方向。
+    writeMediaSortPreference(type, { sortOption: option, sortOrder: nextOrder });
   };
 
   const handleRefresh = async () => {
