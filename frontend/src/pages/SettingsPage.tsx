@@ -275,7 +275,7 @@ export default function SettingsPage() {
             [
               { id: 'libraries', icon: 'folder_open', label: t('page.settings.digitalLibraries') },
               { id: 'automation', icon: 'schedule', label: t('page.settings.scheduleTitle') },
-              { id: 'general', icon: 'tune', label: t('page.settings.generalSettings') },
+              { id: 'general', icon: 'tune', label: t('page.settings.general') },
             ] as const
           ).map(tab => (
             <button

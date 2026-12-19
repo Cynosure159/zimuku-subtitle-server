@@ -12,7 +12,8 @@
       "title": "搜索字幕",
       "placeholder": "输入名称...",
       "button": "搜索",
-      "noResults": "当前筛选条件下没有结果"
+      "noResults": "当前筛选条件下没有结果",
+      "unlinkTarget": "取消关联目标文件"
     },
     "movies": {
       "title": "电影管理",
@@ -212,6 +213,7 @@
     "selectLanguage": "选择语言",
     "format": "格式",
     "selectTargetMedia": "选择目标媒体",
+    "changeTargetFile": "更换目标文件",
     "advancedOptions": "高级选项",
     "customPathPlaceholder": "或输入自定义路径...",
     "customPathNote": "留空将使用上方选择的媒体路径",
@@ -272,6 +274,7 @@
     "restoring": "正在还原...",
     "restoreConfirm": "确定要将字幕「{{filename}}」还原为其最初的未对齐版本吗？",
     "noSubtitles": "该视频暂未找到关联的字幕文件",
+    "loadingDetail": "加载字幕信息...",
     "alignSuccess": "音轨对齐成功！",
     "restoreSuccess": "已成功还原为原始字幕！",
     "toolUnavailable": "音轨对齐组件未就绪（请确认已安装 ffmpeg 与 alass）",
