@@ -84,7 +84,7 @@ def test_database_initialization_migrates_nfo_search_columns(monkeypatch):
         columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(scannedfile)")}
         indexes = {row[1] for row in connection.exec_driver_sql("PRAGMA index_list(scannedfile)")}
 
-    assert {"nfo_title", "nfo_original_title", "nfo_aliases"}.issubset(columns)
+    assert {"nfo_title", "nfo_original_title", "nfo_aliases", "poster_path"}.issubset(columns)
     assert {"ix_scannedfile_nfo_title", "ix_scannedfile_nfo_original_title"}.issubset(indexes)
 
 

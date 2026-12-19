@@ -426,3 +426,55 @@ async def test_subtitle_inspection_mcp_tools(tmp_path: Path):
     assert "治愈癌症" in read_text
     assert "cure for cancer" in read_text
     assert "zh-CN-en" in read_text
+
+
+def test_subtitle_summary_persists_display_language_cache(tmp_path, monkeypatch):
+    from app.services import subtitle_inspection_service as sis
+
+    video_file = tmp_path / "Persist.S01E01.mkv"
+    video_file.write_bytes(b"video")
+    sub_file = tmp_path / "Persist.S01E01.srt"
+    sub_file.write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\n你好世界，这是一段测试中文对白。\n",
+        encoding="utf-8",
+    )
+
+    with Session(engine) as session:
+        mp = MediaPath(path=str(tmp_path), type="tv", enabled=True)
+        session.add(mp)
+        session.commit()
+        session.refresh(mp)
+
+        sf = ScannedFile(
+            path_id=mp.id,
+            type="tv",
+            file_path=str(video_file),
+            filename=video_file.name,
+            extracted_title="Persist",
+            season=1,
+            episode=1,
+            has_subtitle=True,
+        )
+        session.add(sf)
+        session.commit()
+        session.refresh(sf)
+        file_id = sf.id
+
+        # 第一次调用：分析并持久化 display_language
+        first = sis.get_subtitle_summary(session, "tv")
+        assert file_id in first
+        assert first[file_id].languages == ["简体中文"]
+
+        # 第二次调用：应直接命中数据库持久化签名缓存，不再调用 _detect_subtitle_display_language
+        calls = 0
+        original_detect = sis._detect_subtitle_display_language
+
+        def counting_detect(path):
+            nonlocal calls
+            calls += 1
+            return original_detect(path)
+
+        monkeypatch.setattr(sis, "_detect_subtitle_display_language", counting_detect)
+        second = sis.get_subtitle_summary(session, "tv")
+        assert second[file_id].languages == ["简体中文"]
+        assert calls == 0

@@ -87,6 +87,20 @@ describe('mediaBrowser selectors', () => {
     });
   });
 
+  it('未传 metadata 时直接复用扫描入库的 nfoTitle 和 posterPath', () => {
+    const groupWithPersistedMeta: TvGroup = {
+      ...seriesGroup,
+      nfoTitle: '剧集中文名',
+      posterPath: 'Series/poster.jpg',
+    };
+
+    expect(buildSidebarItem(groupWithPersistedMeta)).toMatchObject({
+      displayTitle: '剧集中文名',
+      year: '2020',
+      poster: '/api/media/poster?path=Series%2Fposter.jpg',
+    });
+  });
+
   it('按展示年份排序侧栏条目', () => {
     const entries = [
       { group: { ...seriesGroup, title: 'A', year: '2020' }, item: { id: 'A', displayTitle: 'A', year: '2025', totalCount: 1, hasSubCount: 1 } },

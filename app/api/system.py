@@ -18,12 +18,12 @@ async def get_subtitle_languages():
 
 
 @router.get("/stats")
-async def get_system_stats(session: Session = Depends(get_session)):
+def get_system_stats(session: Session = Depends(get_session)):
     """获取系统统计信息"""
     return SystemService.get_stats(session)
 
 
 @router.get("/logs")
-async def get_recent_logs(lines: int = Query(default=100, ge=1, le=1000)):
+def get_recent_logs(lines: int = Query(default=100, ge=1, le=1000)):
     """获取最近的日志记录"""
     return SystemService.get_logs(lines)

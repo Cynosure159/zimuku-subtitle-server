@@ -117,7 +117,9 @@ def get_subtitle_summary(session: Session, media_type: str) -> dict[int, Subtitl
     """按媒体文件汇总字幕信息（对齐状态 + 语言列表），供卡片墙展示。
 
     仅统计 has_subtitle 的文件；单文件存在多个字幕时对齐状态取最差
-    （misaligned > unknown > aligned），语言取去重后的并集。返回 {file_id: SubtitleSummaryInfo}。
+    （misaligned > unknown > aligned），语言取去重后的并集。
+    语言检测结果按文件签名 (size_bytes, mtime_ns) 持久化到 SubtitleAlignmentState.display_language，
+    缓存命中时跳过读盘与内容分析，将重复查询降至毫秒级。
     """
     record_map = {record.subtitle_path: record for record in session.exec(select(SubtitleAlignmentState)).all()}
 
@@ -126,6 +128,9 @@ def get_subtitle_summary(session: Session, media_type: str) -> dict[int, Subtitl
     ).all()
 
     summary: dict[int, SubtitleSummaryInfo] = {}
+    dirty_records = False
+    now = datetime.now()
+
     for media in files:
         if media.id is None:
             continue
@@ -133,11 +138,60 @@ def get_subtitle_summary(session: Session, media_type: str) -> dict[int, Subtitl
         statuses = []
         languages: list[str] = []
         for sub_path in SubtitleInspectionService._find_related_subtitle_files(Path(media.file_path)):
-            record = record_map.get(str(sub_path))
-            alignment = _resolve_alignment_from_record(record, sub_path) if record is not None else AlignmentStateInfo()
-            statuses.append(alignment.status)
+            path_str = str(sub_path)
+            record = record_map.get(path_str)
+            try:
+                size_bytes, mtime_ns = compute_file_signature(sub_path)
+            except OSError:
+                continue
 
-            language = _detect_subtitle_display_language(sub_path)
+            signature_matches = record is not None and record.size_bytes == size_bytes and record.mtime_ns == mtime_ns
+            if signature_matches and record is not None:
+                statuses.append(record.status)
+            else:
+                statuses.append(ALIGNMENT_STATUS_UNKNOWN)
+
+            if signature_matches and record is not None and record.display_language is not None:
+                language: Optional[str] = record.display_language or None
+            else:
+                filename_hint = SubtitleDetector.infer_language_from_filename(sub_path.name)
+                if filename_hint:
+                    lang_def = SUBTITLE_LANGUAGE_BY_CODE.get(filename_hint)
+                    language = lang_def.display_name if lang_def else filename_hint
+                    # 文件名已含语言标签时无需额外插库；仅在已有对齐记录上顺便回填缓存
+                    if signature_matches and record is not None:
+                        record.display_language = language or ""
+                        record.updated_at = now
+                        session.add(record)
+                        dirty_records = True
+                else:
+                    language = _detect_subtitle_display_language(sub_path)
+                    cached_lang = language or ""
+                    if record is None:
+                        record = SubtitleAlignmentState(
+                            subtitle_path=path_str,
+                            file_id=media.id,
+                            status=ALIGNMENT_STATUS_UNKNOWN,
+                            size_bytes=size_bytes,
+                            mtime_ns=mtime_ns,
+                            display_language=cached_lang,
+                            checked_at=now,
+                            updated_at=now,
+                        )
+                        record_map[path_str] = record
+                    else:
+                        if not signature_matches:
+                            record.status = ALIGNMENT_STATUS_UNKNOWN
+                            record.max_shift_ms = None
+                            record.mean_shift_ms = None
+                            record.size_bytes = size_bytes
+                            record.mtime_ns = mtime_ns
+                        record.file_id = media.id
+                        record.display_language = cached_lang
+                        record.updated_at = now
+                    session.add(record)
+                    dirty_records = True
+
             if language and language not in languages:
                 languages.append(language)
 
@@ -146,6 +200,9 @@ def get_subtitle_summary(session: Session, media_type: str) -> dict[int, Subtitl
                 alignment_status=max(statuses, key=lambda s: _ALIGNMENT_SEVERITY.get(s, 1)),
                 languages=languages,
             )
+
+    if dirty_records:
+        session.commit()
 
     return summary
 
@@ -333,6 +390,52 @@ class SubtitleInspectionService:
 
         return results
 
+    @staticmethod
+    def validate_subtitle_filename(filename: str) -> str:
+        """校验字幕文件名，拒绝路径穿越字符。"""
+        safe_name = Path(filename).name
+        if safe_name != filename or ".." in filename or "/" in filename or "\\" in filename:
+            raise SubtitleInvalidRequestError("filename 格式无效")
+        return safe_name
+
+    @classmethod
+    def resolve_media_subtitle(
+        cls,
+        session: Session,
+        file_id: int,
+        filename: Optional[str] = None,
+        *,
+        require_video_exists: bool = False,
+    ) -> tuple[ScannedFile, Path, Path]:
+        """根据 file_id 与可选 filename 安全定位关联字幕文件（单一共享实现）。"""
+        media = session.get(ScannedFile, file_id)
+        if media is None:
+            raise SubtitleNotFoundError(f"未找到媒体文件 ID: {file_id}")
+
+        video_path = Path(media.file_path)
+        if require_video_exists and not video_path.is_file():
+            raise SubtitleNotFoundError(f"媒体视频文件不存在: {video_path}")
+
+        subtitle_paths = cls._find_related_subtitle_files(video_path)
+        if not subtitle_paths:
+            raise SubtitleNotFoundError(f"媒体文件 '{media.filename}' 暂无任何关联字幕")
+
+        if filename:
+            safe_name = cls.validate_subtitle_filename(filename)
+            target_file = next((p for p in subtitle_paths if p.name == safe_name), None)
+            if target_file is None:
+                available = [p.name for p in subtitle_paths]
+                raise SubtitleNotFoundError(f"未找到指定字幕文件 '{filename}'。可用字幕: {', '.join(available)}")
+            return media, video_path, target_file
+
+        if len(subtitle_paths) == 1:
+            return media, video_path, subtitle_paths[0]
+
+        available = [p.name for p in subtitle_paths]
+        raise SubtitleInvalidRequestError(
+            f"存在多个关联字幕，请通过 filename 参数指定其中一个。可用字幕: {', '.join(available)}"
+        )
+
     @classmethod
     def read_subtitle_content(
         cls,
@@ -343,38 +446,7 @@ class SubtitleInspectionService:
         clean_text: bool = True,
     ) -> SubtitleContentResult:
         """读取指定字幕的内容并提供纯文本对白与语言分析。"""
-        media = session.get(ScannedFile, file_id)
-        if media is None:
-            raise SubtitleNotFoundError(f"未找到媒体文件 ID: {file_id}")
-
-        video_path = Path(media.file_path)
-        subtitle_paths = cls._find_related_subtitle_files(video_path)
-        if not subtitle_paths:
-            raise SubtitleNotFoundError(f"媒体文件 '{media.filename}' 暂无任何关联字幕")
-
-        target_file: Path | None = None
-        if filename:
-            # 安全校验 filename
-            safe_name = Path(filename).name
-            if safe_name != filename or ".." in filename or "/" in filename or "\\" in filename:
-                raise SubtitleInvalidRequestError("filename 格式无效")
-
-            for sub_path in subtitle_paths:
-                if sub_path.name == safe_name:
-                    target_file = sub_path
-                    break
-
-            if target_file is None:
-                available = [p.name for p in subtitle_paths]
-                raise SubtitleNotFoundError(f"未找到指定字幕文件 '{filename}'。可用字幕: {', '.join(available)}")
-        else:
-            if len(subtitle_paths) == 1:
-                target_file = subtitle_paths[0]
-            else:
-                available = [p.name for p in subtitle_paths]
-                raise SubtitleInvalidRequestError(
-                    f"存在多个关联字幕，请通过 filename 参数指定其中一个。可用字幕: {', '.join(available)}"
-                )
+        media, _, target_file = cls.resolve_media_subtitle(session, file_id, filename)
 
         suffix = target_file.suffix.lower()
         if suffix == ".sup":

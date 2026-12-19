@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import re
@@ -8,14 +9,14 @@ from typing import List, Optional
 
 from ..core.archive import ArchiveManager
 from ..core.config import get_download_path
+from ..core.constants import SUBTITLE_EXTENSION_TUPLE as SUBTITLE_EXTENSIONS
+from ..core.constants import VIDEO_EXTENSIONS
 from ..core.scraper import ZimukuAgent
 from ..core.subtitle_detector import SubtitleDetector
 from ..core.subtitle_languages import SUBTITLE_LANGUAGE_BY_CODE
 from ..db.models import SubtitleTask
 
 logger = logging.getLogger(__name__)
-
-SUBTITLE_EXTENSIONS = (".srt", ".ass", ".ssa", ".sub", ".sup")
 
 
 class DownloadWorkflowError(Exception):
@@ -106,17 +107,7 @@ class SubtitleFileSelector:
 
 
 class SubtitleMover:
-    VIDEO_EXTENSIONS = (
-        ".mp4",
-        ".mkv",
-        ".avi",
-        ".wmv",
-        ".mov",
-        ".ts",
-        ".flv",
-        ".webm",
-        ".m4v",
-    )
+    VIDEO_EXTENSIONS = tuple(VIDEO_EXTENSIONS)
 
     @classmethod
     def resolve_target_directory(cls, task: SubtitleTask) -> Optional[str]:
@@ -273,8 +264,8 @@ class DownloadWorkflow:
         if not filename or not content:
             raise DownloadWorkflowError("下载失败，内容为空")
 
-        file_path = self.persist_download(filename, content)
-        save_path, extracted_files = self.prepare_local_artifact(file_path, filename)
+        file_path = await asyncio.to_thread(self.persist_download, filename, content)
+        save_path, extracted_files = await asyncio.to_thread(self.prepare_local_artifact, file_path, filename)
         return DownloadArtifact(
             filename=filename,
             file_path=file_path,

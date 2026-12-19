@@ -32,6 +32,8 @@ engine = create_engine(
 def _set_sqlite_pragma(dbapi_connection, connection_record):
     if engine.dialect.name == "sqlite":
         cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.execute("PRAGMA busy_timeout=30000")
         cursor.close()
 
@@ -40,6 +42,7 @@ NFO_SEARCH_COLUMNS = {
     "nfo_title": "VARCHAR",
     "nfo_original_title": "VARCHAR",
     "nfo_aliases": "VARCHAR",
+    "poster_path": "VARCHAR",
 }
 
 SCANNED_FILE_FLAG_COLUMNS = {
@@ -65,12 +68,14 @@ def create_db_and_tables():
     SQLModel.metadata.create_all(engine)
     _migrate_scanned_file_metadata_columns()
     _migrate_subtitle_task_columns()
+    _migrate_performance_indexes()
 
     # 迁移旧版 jellyfin_* 设置（需在默认配置初始化前执行，保证迁移值不被默认值覆盖）
     _migrate_legacy_jellyfin_settings()
 
     # 初始化默认配置项
     _init_default_settings()
+    ConfigManager.clear_cache()
 
 
 def _migrate_scanned_file_metadata_columns():
@@ -104,6 +109,46 @@ def _migrate_subtitle_task_columns():
                 connection.exec_driver_sql(f"ALTER TABLE subtitletask ADD COLUMN {name} {column_type}")
 
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_subtitletask_file_id ON subtitletask (file_id)")
+
+
+def _migrate_performance_indexes():
+    """为已有 SQLite 表补齐高频查询索引与持久化缓存列（仅在对应表/列存在时操作）。"""
+    if engine.dialect.name != "sqlite":
+        return
+
+    with engine.begin() as connection:
+        align_columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(subtitlealignmentstate)")}
+        if align_columns and "display_language" not in align_columns:
+            connection.exec_driver_sql("ALTER TABLE subtitlealignmentstate ADD COLUMN display_language VARCHAR")
+
+    table_indexes = {
+        "scannedfile": [
+            ("path_id", "ix_scannedfile_path_id"),
+            ("type", "ix_scannedfile_type"),
+            ("extracted_title", "ix_scannedfile_extracted_title"),
+            ("has_subtitle", "ix_scannedfile_has_subtitle"),
+            ("created_at", "ix_scannedfile_created_at"),
+        ],
+        "subtitletask": [
+            ("status", "ix_subtitletask_status"),
+            ("created_at", "ix_subtitletask_created_at"),
+        ],
+        "subtitletrash": [
+            ("trashed_at", "ix_subtitletrash_trashed_at"),
+            ("is_restored", "ix_subtitletrash_is_restored"),
+        ],
+    }
+
+    with engine.begin() as connection:
+        for table_name, columns in table_indexes.items():
+            existing_columns = {row[1] for row in connection.exec_driver_sql(f"PRAGMA table_info({table_name})")}
+            if not existing_columns:
+                continue
+            for column_name, index_name in columns:
+                if column_name in existing_columns:
+                    connection.exec_driver_sql(
+                        f"CREATE INDEX IF NOT EXISTS {index_name} ON {table_name} ({column_name})"
+                    )
 
 
 def _migrate_legacy_jellyfin_settings():

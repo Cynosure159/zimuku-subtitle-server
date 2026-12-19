@@ -91,9 +91,9 @@ npm run lint
 - `SearchCache` - 搜索结果缓存（24小时 TTL）
 - `SubtitleTask` - 后台下载任务（支持 `file_id` 外键关联视频，以及指定类型/季/集）
 - `MediaPath` - 媒体扫描目录
-- `ScannedFile` - 已扫描的视频文件（含 `allow_no_subtitle` 作品级标记：允许无字幕的作品在批量/季补全中跳过，新扫描文件自动继承同作品标记）
+- `ScannedFile` - 已扫描的视频文件（含 `poster_path` 持久化海报路径供卡片墙零 N+1 渲染，以及 `allow_no_subtitle` 作品级标记：允许无字幕的作品在批量/季补全中跳过，新扫描文件自动继承同作品标记）
 - `SubtitleTrash` - 字幕回收站记录（安全移入回收站的文件、元数据与还原状态）
-- `SubtitleAlignmentState` - 字幕与音轨对齐状态（unknown/aligned/misaligned），以文件签名（大小+mtime）校验有效性，字幕文件一旦被修改，读取时状态自动回落为 unknown
+- `SubtitleAlignmentState` - 字幕与音轨对齐状态（unknown/aligned/misaligned）与持久化展示语言缓存（`display_language`），以文件签名（大小+mtime）校验有效性，字幕文件一旦被修改，读取时状态自动回落为 unknown 并重新分析语言
 
 ## 核心工作流
 
@@ -120,7 +120,7 @@ Swagger 文档：`http://127.0.0.1:8000/docs`
 - `/media` - 媒体库管理（路径配置、扫描、聚合库查询、单文件/整季匹配、已有字幕检测分析、对白内容读取、按文件直下归档、字幕音轨对齐与还原、对齐状态检查、`/subtitle-summary` 按文件汇总对齐状态与字幕语言供卡片墙展示；该接口需全量遍历字幕并做内容分析，慢时可达数十秒，故声明为同步 `def` 由 FastAPI 线程池执行避免阻塞事件循环，并带 60s TTL 缓存 + 按 media_type 单飞计算（`get_subtitle_summary_cached`），对齐状态写入/重置时自动失效缓存）
 - `/search` - 字幕搜索（带 SQLite 缓存）
 - `/tasks` - 任务管理（创建、重试、清理已完成，支持 `file_id` 关联与视频绝对路径）
-- `/settings` - 系统配置 CRUD（含 `POST /settings/media-server/test` 媒体服务器连接测试）
+- `/settings` - 系统配置 CRUD（含 `PATCH /settings/batch` 批量更新接口与 `POST /settings/media-server/test` 媒体服务器连接测试；`ConfigManager` 带进程内缓存且在 DB 空值时正确回退 `ZIMUKU_*` 环境变量）
 - `/system` - 系统统计、最近日志与标准化字幕语言目录
 - `/schedule` - 定时任务（状态查询、立即执行一次、飞书测试通知）
 - `/health` - 健康检查
@@ -167,9 +167,11 @@ uvicorn app.main:app --reload
 
 ## Docker 与 Compose 约定
 
-- 后端 `Dockerfile` 使用双 target 结构：
-  - `runtime` 用于正式镜像
+- 后端 `Dockerfile` 支持多 target 结构：
+  - `runtime` 用于正式后端镜像（含 ffmpeg，仅 amd64 拷贝内置 x86_64 alass，ARM64 自动跳过）
   - `develop` 用于开发镜像
+  - `standalone` 用于单容器轻量一体化镜像（内置前端构建产物 `/app/static`，由 FastAPI 直接托管并透传 `/api/*`，不含 ffmpeg/alass，原生支持 amd64/arm64，对应 `docker-compose.standalone.yml`）
+- 可通过环境变量 `ZIMUKU_ENABLE_MCP=false` 关闭 MCP HTTP 挂载；`ArchiveManager` 对 7z/RAR 统一优先走系统 `bsdtar`（`requirements.prod.txt` 不再依赖重型 `py7zr`）
 - 正式镜像 tag 不带后缀，例如 `latest`、`1.0.0`
 - 开发镜像 tag 带 `-develop` 后缀，例如 `develop`、`1.0.0-develop`
 - 默认 [`docker-compose.yml`](docker-compose.yml) 面向正式环境，后端构建应使用 `runtime` target

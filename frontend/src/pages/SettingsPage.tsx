@@ -7,6 +7,7 @@ import { useMediaPolling } from '../hooks/useMediaPolling';
 import { useToast } from '../hooks/useToast';
 import {
   useAddMediaPathMutation,
+  useBatchUpdateSettingsMutation,
   useDeleteMediaPathMutation,
   useFeishuTestMutation,
   useMediaServerTestMutation,
@@ -38,10 +39,12 @@ const DEDICATED_SETTING_KEYS = new Set([
 ]);
 
 const MEDIA_SERVER_TYPES = ['jellyfin', 'emby', 'plex'] as const;
+type SettingsTab = 'libraries' | 'automation' | 'general';
 
 export default function SettingsPage() {
   const { t, i18n } = useTranslation();
   const { showToast } = useToast();
+  const [activeTab, setActiveTab] = useState<SettingsTab>('libraries');
   const [formValues, setFormValues] = useState<Record<string, string>>({});
 
   const { paths: moviePaths, fetchData: fetchMoviePaths, status, setIsScanningOptimistic } =
@@ -53,6 +56,7 @@ export default function SettingsPage() {
   const settingsQuery = useSettingsQuery();
   const subtitleLanguagesQuery = useSubtitleLanguagesQuery();
   const updateSettingMutation = useUpdateSettingMutation();
+  const batchUpdateSettingsMutation = useBatchUpdateSettingsMutation();
   const addMediaPathMutation = useAddMediaPathMutation();
   const deleteMediaPathMutation = useDeleteMediaPathMutation();
   const triggerMediaMatchMutation = useTriggerMediaMatchMutation();
@@ -128,10 +132,12 @@ export default function SettingsPage() {
 
   const saveSettingsGroup = async (values: Record<string, string>): Promise<void> => {
     try {
-      for (const [key, value] of Object.entries(values)) {
-        const setting = settings.find(s => s.key === key);
-        await updateSettingMutation.mutateAsync({ key, value, description: setting?.description });
-      }
+      const items = Object.entries(values).map(([key, value]) => ({
+        key,
+        value,
+        description: settings.find(s => s.key === key)?.description,
+      }));
+      await batchUpdateSettingsMutation.mutateAsync(items);
       showToast(t('page.settings.saved'), 'success');
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
@@ -257,15 +263,41 @@ export default function SettingsPage() {
 
   return (
     <div className="flex-1 w-full h-full max-w-[1400px] mx-auto overflow-y-auto custom-scrollbar px-8 py-10">
-      <header className="flex items-center justify-between pb-10">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-8">
         <div className="flex flex-col gap-3">
           <h1 className="text-4xl font-headline font-extrabold tracking-tight text-on-surface leading-none">
             {t('page.settings.title')}
           </h1>
         </div>
+
+        <div className="inline-flex items-center gap-1 p-1.5 rounded-xl bg-surface-container border border-outline-variant/10 self-start">
+          {(
+            [
+              { id: 'libraries', icon: 'folder_open', label: t('page.settings.digitalLibraries') },
+              { id: 'automation', icon: 'schedule', label: t('page.settings.scheduleTitle') },
+              { id: 'general', icon: 'tune', label: t('page.settings.generalSettings') },
+            ] as const
+          ).map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-headline font-bold transition-all ${
+                activeTab === tab.id
+                  ? 'bg-primary text-on-primary shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
+              }`}
+            >
+              <span className="material-symbols-outlined text-base">{tab.icon}</span>
+              <span>{tab.label}</span>
+            </button>
+          ))}
+        </div>
       </header>
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-12">
+        {activeTab === 'general' && (
+          <>
         <section className="md:col-span-7 bg-surface-container rounded-2xl p-8 transition-all duration-300 hover:bg-surface-container-high relative overflow-hidden group border border-outline-variant/10">
           <div className="absolute top-0 right-0 p-8 opacity-5 group-hover:opacity-10 transition-opacity">
             <span className="material-symbols-outlined text-8xl" style={{ fontVariationSettings: "'FILL' 1" }}>
@@ -372,7 +404,10 @@ export default function SettingsPage() {
             )}
           </div>
         </section>
+          </>
+        )}
 
+        {activeTab === 'automation' && (
         <section className="md:col-span-12 grid grid-cols-1 md:grid-cols-2 gap-8">
           <div className="bg-surface-container rounded-2xl p-8 transition-all duration-300 hover:bg-surface-container-high border border-outline-variant/10">
             <div className="flex items-center justify-between mb-6">
@@ -639,7 +674,9 @@ export default function SettingsPage() {
             </div>
           </div>
         </section>
+        )}
 
+        {activeTab === 'general' && (
         <section className="md:col-span-12 bg-surface-container rounded-2xl p-8 transition-all duration-300 hover:bg-surface-container-high border border-outline-variant/10">
           <div className="flex items-center gap-3 mb-6">
             <Languages className="w-5 h-5 text-primary" aria-hidden="true" />
@@ -693,7 +730,9 @@ export default function SettingsPage() {
             </div>
           )}
         </section>
+        )}
 
+        {activeTab === 'libraries' && (
         <section className="md:col-span-12 bg-surface-container rounded-2xl p-8 transition-all duration-300 hover:bg-surface-container-high border border-outline-variant/10">
           <div className="flex items-center justify-between mb-8">
             <div className="flex items-center gap-3">
@@ -824,6 +863,7 @@ export default function SettingsPage() {
             </div>
           </div>
         </section>
+        )}
       </div>
 
       <ConfirmDialog

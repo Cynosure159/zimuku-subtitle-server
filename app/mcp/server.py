@@ -662,13 +662,16 @@ async def _handle_download_tool(arguments: dict[str, Any]) -> List[types.TextCon
         session.refresh(task)
         task_id = task.id
 
-        await TaskService.run_download_task(task_id)
+    await TaskService.run_download_task(task_id)
 
-        session.refresh(task)
-        if task.status == "completed":
-            return _content(f"字幕下载并处理成功！保存路径: {task.save_path}")
+    with Session(engine) as session:
+        refreshed = session.get(SubtitleTask, task_id)
+        if refreshed and refreshed.status == "completed":
+            return _content(f"字幕下载并处理成功！保存路径: {refreshed.save_path}")
 
-        return _content(f"下载任务已创建 (ID: {task_id})，当前状态: {task.status}. {task.error_msg or ''}")
+        status = refreshed.status if refreshed else "unknown"
+        error_msg = refreshed.error_msg if refreshed else ""
+        return _content(f"下载任务已创建 (ID: {task_id})，当前状态: {status}. {error_msg or ''}")
 
 
 async def _handle_media_tool(name: str, arguments: dict[str, Any]) -> List[types.TextContent] | None:

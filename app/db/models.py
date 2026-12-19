@@ -31,11 +31,11 @@ class SubtitleTask(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     title: str
     source_url: str
-    status: str = Field(default="pending")  # pending, downloading, completed, failed
+    status: str = Field(default="pending", index=True)  # pending, downloading, completed, failed
     filename: Optional[str] = None
     save_path: Optional[str] = None
     error_msg: Optional[str] = None
-    created_at: datetime = Field(default_factory=datetime.now)
+    created_at: datetime = Field(default_factory=datetime.now, index=True)
     updated_at: datetime = Field(default_factory=datetime.now)
     # Target path for moving file after download
     target_path: Optional[str] = None  # Target directory for moved file
@@ -61,22 +61,23 @@ class ScannedFile(SQLModel, table=True):
     """扫描到的媒体文件"""
 
     id: Optional[int] = Field(default=None, primary_key=True)
-    path_id: int = Field(foreign_key="mediapath.id")
-    type: str = Field(default="movie")  # movie, tv
+    path_id: int = Field(foreign_key="mediapath.id", index=True)
+    type: str = Field(default="movie", index=True)  # movie, tv
     file_path: str = Field(index=True, unique=True)
     filename: str
-    extracted_title: Optional[str] = None
+    extracted_title: Optional[str] = Field(default=None, index=True)
     year: Optional[str] = None
     nfo_title: Optional[str] = Field(default=None, index=True)
     nfo_original_title: Optional[str] = Field(default=None, index=True)
     nfo_aliases: Optional[str] = None  # JSON-encoded NFO aliases
+    poster_path: Optional[str] = None  # 相对媒体根目录的海报路径，供卡片墙直接渲染，避免 N+1 请求
     season: Optional[int] = None
     episode: Optional[int] = None
-    has_subtitle: bool = Field(default=False)
+    has_subtitle: bool = Field(default=False, index=True)
     # 标记所属作品接受无字幕，批量/季补全时跳过，避免重复搜索资源
     allow_no_subtitle: bool = Field(default=False)
     series_root_path: Optional[str] = Field(default=None)  # TV series root directory
-    created_at: datetime = Field(default_factory=datetime.now)
+    created_at: datetime = Field(default_factory=datetime.now, index=True)
 
 
 class SubtitleAlignmentState(SQLModel, table=True):
@@ -94,6 +95,7 @@ class SubtitleAlignmentState(SQLModel, table=True):
     mean_shift_ms: Optional[float] = None
     size_bytes: int = 0
     mtime_ns: int = 0
+    display_language: Optional[str] = None  # 缓存字幕展示语言，按文件签名失效，避免 /subtitle-summary 反复读盘分析
     checked_at: datetime = Field(default_factory=datetime.now)
     updated_at: datetime = Field(default_factory=datetime.now)
 
@@ -110,6 +112,6 @@ class SubtitleTrash(SQLModel, table=True):
     backup_original_path: Optional[str] = None
     backup_trash_path: Optional[str] = None
     size_bytes: int = 0
-    trashed_at: datetime = Field(default_factory=datetime.now)
-    is_restored: bool = Field(default=False)
+    trashed_at: datetime = Field(default_factory=datetime.now, index=True)
+    is_restored: bool = Field(default=False, index=True)
     restored_at: Optional[datetime] = None

@@ -25,7 +25,8 @@ export async function createDownloadTask(
   targetType?: 'movie' | 'tv',
   season?: number,
   episode?: number,
-  language?: string
+  language?: string,
+  fileId?: number
 ): Promise<void> {
   return postData(API_ENDPOINTS.TASKS, null, {
     params: {
@@ -36,6 +37,7 @@ export async function createDownloadTask(
       season,
       episode,
       language,
+      file_id: fileId,
     },
   });
 }

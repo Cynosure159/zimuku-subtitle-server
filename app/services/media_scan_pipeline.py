@@ -7,14 +7,13 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set
 
 from sqlmodel import Session, col, select
 
-from ..core.metadata import find_nfo_file, parse_nfo
-from ..core.utils import check_has_subtitle, parse_media_filename
+from ..core.constants import SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS
+from ..core.metadata import find_nfo_file, find_poster, parse_nfo
+from ..core.utils import parse_media_filename
 from ..db.models import MediaPath, ScannedFile
 from .auto_match_workflow import normalize_media_title
 
 logger = logging.getLogger(__name__)
-
-VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".ts", ".rmvb"}
 
 
 @dataclass
@@ -28,6 +27,7 @@ class DiscoveredMediaFile:
     nfo_title: Optional[str]
     nfo_original_title: Optional[str]
     nfo_aliases: Optional[str]
+    poster_path: Optional[str]
     season: Optional[int]
     episode: Optional[int]
     has_subtitle: bool
@@ -66,6 +66,11 @@ class MediaScanPipeline:
         flagged_work_keys = self.load_flagged_work_keys()
         self.reconcile_records(discovered_files, existing_records, flagged_work_keys)
         self.session.commit()
+
+        # 扫描完成后主动失效字幕汇总内存缓存，避免扫描前缓存的旧/空结果在 60s TTL 内持续生效
+        from .subtitle_inspection_service import invalidate_subtitle_summary_cache
+
+        invalidate_subtitle_summary_cache()
 
     @staticmethod
     def build_work_key(media_type: str, title: Optional[str], filename: str) -> tuple[str, str]:
@@ -166,6 +171,10 @@ class MediaScanPipeline:
         extracted_title = root_dir.name
         series_root_path = self.build_series_root_path(media_path.type, root_dir)
         root_nfo_data = self.load_root_nfo_data(media_path.type, root_dir)
+        media_root = Path(media_path.path)
+        root_poster_path = self._resolve_relative_poster(find_poster(root_dir), media_root)
+        # 按目录缓存字幕文件名列表，避免同目录下 N 集剧集触发 O(N^2) 次 iterdir()
+        subtitle_names_cache: Dict[Path, List[str]] = {}
         return [
             self.build_discovered_file(
                 media_path=media_path,
@@ -173,9 +182,38 @@ class MediaScanPipeline:
                 extracted_title=extracted_title,
                 series_root_path=series_root_path,
                 root_nfo_data=root_nfo_data,
+                root_poster_path=root_poster_path,
+                media_root=media_root,
+                subtitle_names_cache=subtitle_names_cache,
             )
             for file_path in self.iter_video_files(root_dir, media_path.type)
         ]
+
+    @staticmethod
+    def _resolve_relative_poster(poster_file: Optional[Path], media_root: Path) -> Optional[str]:
+        if not poster_file:
+            return None
+        try:
+            return str(poster_file.relative_to(media_root))
+        except ValueError:
+            return poster_file.name
+
+    @staticmethod
+    def _has_subtitle_cached(file_path: Path, subtitle_names_cache: Dict[Path, List[str]]) -> bool:
+        dir_path = file_path.parent
+        subtitle_names = subtitle_names_cache.get(dir_path)
+        if subtitle_names is None:
+            subtitle_names = []
+            try:
+                for entry in dir_path.iterdir():
+                    if entry.is_file() and entry.suffix.lower() in SUBTITLE_EXTENSIONS:
+                        subtitle_names.append(entry.name.lower())
+            except OSError:
+                pass
+            subtitle_names_cache[dir_path] = subtitle_names
+
+        stem_lower = file_path.stem.lower()
+        return any(name.startswith(stem_lower) for name in subtitle_names)
 
     @staticmethod
     def load_root_nfo_data(media_type: str, root_dir: Path) -> Optional[dict]:
@@ -207,24 +245,34 @@ class MediaScanPipeline:
         extracted_title: str,
         series_root_path: Optional[str],
         root_nfo_data: Optional[dict],
+        root_poster_path: Optional[str] = None,
+        media_root: Optional[Path] = None,
+        subtitle_names_cache: Optional[Dict[Path, List[str]]] = None,
     ) -> DiscoveredMediaFile:
         filename = file_path.name
         parsed = parse_media_filename(filename)
         nfo_data = root_nfo_data or self.load_file_nfo_data(file_path, filename)
         nfo_title, nfo_original_title, nfo_aliases = self.extract_nfo_search_fields(nfo_data)
+        nfo_year = nfo_data.get("year") if nfo_data else None
+        poster_path = root_poster_path
+        if poster_path is None:
+            resolved_root = media_root or Path(media_path.path)
+            poster_path = self._resolve_relative_poster(find_poster(file_path.parent, filename), resolved_root)
+        cache = subtitle_names_cache if subtitle_names_cache is not None else {}
         return DiscoveredMediaFile(
             path_id=media_path.id or 0,
             media_type=media_path.type,
             file_path=str(file_path.absolute()),
             filename=filename,
             extracted_title=extracted_title,
-            year=parsed["year"],
+            year=nfo_year or parsed["year"],
             nfo_title=nfo_title,
             nfo_original_title=nfo_original_title,
             nfo_aliases=nfo_aliases,
+            poster_path=poster_path,
             season=parsed["season"],
             episode=parsed["episode"],
-            has_subtitle=check_has_subtitle(file_path),
+            has_subtitle=self._has_subtitle_cached(file_path, cache),
             series_root_path=series_root_path,
         )
 
@@ -296,6 +344,7 @@ class MediaScanPipeline:
             nfo_title=discovered.nfo_title,
             nfo_original_title=discovered.nfo_original_title,
             nfo_aliases=discovered.nfo_aliases,
+            poster_path=discovered.poster_path,
             season=discovered.season,
             episode=discovered.episode,
             has_subtitle=discovered.has_subtitle,
@@ -313,6 +362,7 @@ class MediaScanPipeline:
         existing_file.nfo_title = discovered.nfo_title
         existing_file.nfo_original_title = discovered.nfo_original_title
         existing_file.nfo_aliases = discovered.nfo_aliases
+        existing_file.poster_path = discovered.poster_path
         existing_file.season = discovered.season
         existing_file.episode = discovered.episode
         existing_file.has_subtitle = discovered.has_subtitle

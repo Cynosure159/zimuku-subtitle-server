@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState, startTransition } from 'react';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import {
-  fetchMediaMetadata,
   type FilterOption,
   type SortOption,
   type SortOrder,
@@ -11,7 +10,6 @@ import { useMediaGrouping, type MovieGroup, type TvGroup } from './useMediaGroup
 import { useMediaPolling } from './useMediaPolling';
 import { useMediaSubtitleSummaryQuery, useTriggerMediaMatchMutation } from './queries';
 import { queryKeys } from '../lib/queryKeys';
-import { useUIStore } from '../stores/useUIStore';
 import type { SidebarItem } from '../types/api';
 import {
   buildSidebarItem,
@@ -23,7 +21,6 @@ import {
   getNextSelectedTitle,
   getSelectionFromUrl,
   getSortedSeasonNumbers,
-  isMovieGroup,
   isSelectedSeasonMatching as getIsSelectedSeasonMatching,
   isSelectedSeriesAligning as getIsSelectedSeriesAligning,
   orderSidebarEntries,
@@ -31,7 +28,7 @@ import {
   getTotalEpisodesCount,
 } from '../selectors/mediaBrowser';
 
-const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
+const DEFAULT_SORT_OPTION: SortOption = 'name';
 
 interface BaseControllerOptions {
   unknownLabel: string;
@@ -61,8 +58,6 @@ interface BaseMediaBrowserController<TGroup extends MovieGroup | TvGroup> {
   setFilterOption: (option: FilterOption) => void;
   handleRefresh: () => Promise<void>;
   status: ReturnType<typeof useMediaPolling>['status'];
-  sidebarOpen: boolean;
-  toggleSidebar: () => void;
   setIsScanningOptimistic: ReturnType<typeof useMediaPolling>['setIsScanningOptimistic'];
   setMatchingFileOptimistic: ReturnType<typeof useMediaPolling>['setMatchingFileOptimistic'];
   setMatchingSeasonOptimistic: ReturnType<typeof useMediaPolling>['setMatchingSeasonOptimistic'];
@@ -84,59 +79,15 @@ interface TvBrowserController extends BaseMediaBrowserController<TvGroup> {
   isSelectedSeriesAligning: boolean;
 }
 
-function useKeepDesktopSidebarOpen(toggleSidebar: () => void) {
-  useEffect(() => {
-    const mediaQuery = window.matchMedia(DESKTOP_MEDIA_QUERY);
-    const handleChange = (event: MediaQueryListEvent) => {
-      if (event.matches && !useUIStore.getState().sidebarOpen) {
-        toggleSidebar();
-      }
-    };
-
-    mediaQuery.addEventListener('change', handleChange);
-    return () => mediaQuery.removeEventListener('change', handleChange);
-  }, [toggleSidebar]);
-}
-
-function getSidebarMetadataFileId(
-  group: MovieGroup | TvGroup,
-  type: 'movie' | 'tv',
-): number | undefined {
-  if (type === 'movie') {
-    return isMovieGroup(group) ? group.files[0]?.id : undefined;
-  }
-
-  return isMovieGroup(group) ? undefined : group.firstFileId;
-}
-
-function useSidebarEntries<TGroup extends MovieGroup | TvGroup>(
-  groups: TGroup[],
-  type: 'movie' | 'tv'
-) {
-  const metadataQueries = useQueries({
-    queries: groups.map(group => {
-      const fileId = getSidebarMetadataFileId(group, type);
-
-      return {
-        queryKey: queryKeys.media.metadata(fileId ?? null),
-        queryFn: () => fetchMediaMetadata(fileId!),
-        staleTime: 10 * 60 * 1000,
-        retry: 1,
-        enabled: typeof fileId === 'number',
-      };
-    }),
-  });
-
+function useSidebarEntries<TGroup extends MovieGroup | TvGroup>(groups: TGroup[]) {
+  // 直接使用扫描入库的 poster_path / nfo_title / year 构建卡片条目，
+  // 彻底消除卡片墙 N+1 metadata 并发请求与级联重渲染；详情面板点开时再按需拉取完整 NFO。
   return useMemo<SidebarEntry<TGroup>[]>(() => {
-    return groups.map((group, index) => {
-      const metadata = metadataQueries[index]?.data;
-
-      return {
-        group,
-        item: buildSidebarItem(group, metadata),
-      };
-    });
-  }, [groups, metadataQueries]);
+    return groups.map(group => ({
+      group,
+      item: buildSidebarItem(group),
+    }));
+  }, [groups]);
 }
 
 export function useMediaBrowserController(options: MovieControllerOptions): MovieBrowserController;
@@ -156,14 +107,11 @@ export function useMediaBrowserController(
   } = useMediaPolling(type);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedTitle, setSelectedTitle] = useState<string | null>(null);
-  const [sortOption, setSortOption] = useState<SortOption>('name');
+  const [sortOption, setSortOption] = useState<SortOption>(DEFAULT_SORT_OPTION);
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
   const [filterOption, setFilterOption] = useState<FilterOption>('all');
   const [selectedSeason, setSelectedSeason] = useState(1);
-  const { sidebarOpen, toggleSidebar } = useUIStore();
   const triggerMediaMatchMutation = useTriggerMediaMatchMutation();
-
-  useKeepDesktopSidebarOpen(toggleSidebar);
 
   const groupedItems = useMediaGrouping(
     files,
@@ -178,8 +126,8 @@ export function useMediaBrowserController(
   const movieGroupedItems = type === 'movie' ? (groupedItems as MovieGroup[]) : [];
   const tvGroupedItems = type === 'tv' ? (groupedItems as TvGroup[]) : [];
 
-  const movieSidebarEntries = useSidebarEntries(movieGroupedItems, 'movie');
-  const tvSidebarEntries = useSidebarEntries(tvGroupedItems, 'tv');
+  const movieSidebarEntries = useSidebarEntries(movieGroupedItems);
+  const tvSidebarEntries = useSidebarEntries(tvGroupedItems);
   const orderedMovieEntries = useMemo(
     () => orderSidebarEntries(movieSidebarEntries, sortOption, sortOrder),
     [movieSidebarEntries, sortOption, sortOrder]
@@ -371,8 +319,6 @@ export function useMediaBrowserController(
       setFilterOption,
       handleRefresh,
       status,
-      sidebarOpen,
-      toggleSidebar,
       setIsScanningOptimistic,
       setMatchingFileOptimistic,
       setMatchingSeasonOptimistic,
@@ -397,8 +343,6 @@ export function useMediaBrowserController(
     setFilterOption,
     handleRefresh,
     status,
-    sidebarOpen,
-    toggleSidebar,
     setIsScanningOptimistic,
     setMatchingFileOptimistic,
     setMatchingSeasonOptimistic,

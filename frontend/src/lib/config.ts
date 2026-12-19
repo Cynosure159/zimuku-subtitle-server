@@ -29,6 +29,7 @@ export const API_ENDPOINTS = {
 
   // Settings
   SETTINGS: '/settings/',
+  SETTINGS_BATCH: '/settings/batch',
   SETTINGS_MEDIA_SERVER_TEST: '/settings/media-server/test',
 
   // Schedule

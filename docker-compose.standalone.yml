@@ -1,0 +1,40 @@
+name: zimuku-subtitle-server-standalone
+
+# 轻量单容器一体化部署（内置前端静态页面，无需 Nginx 与双容器，原生支持 amd64/arm64）
+# 启动方式：docker compose -f docker-compose.standalone.yml up -d --build
+services:
+  zimuku:
+    container_name: zimuku-subtitle-server
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: standalone
+    init: true
+    ports:
+      - "${PORT:-8000}:8000"
+    volumes:
+      - ${ZIMUKU_STORAGE_BIND:-./storage}:/app/storage
+      - ${MEDIA_MOVIES_BIND:-./media/movies}:/media/movies:${MEDIA_MOVIES_MOUNT_MODE:-rw}
+      - ${MEDIA_TV_BIND:-./media/tv}:/media/tv:${MEDIA_TV_MOUNT_MODE:-rw}
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      UVICORN_LOG_LEVEL: ${UVICORN_LOG_LEVEL:-info}
+      ZIMUKU_STORAGE_PATH: /app/storage
+      ZIMUKU_ENABLE_MCP: ${ZIMUKU_ENABLE_MCP:-true}
+      MCP_HTTP_PATH: ${MCP_HTTP_PATH:-/mcp}
+      ZIMUKU_BASE_URL: ${ZIMUKU_BASE_URL:-}
+      ZIMUKU_PROXY: ${ZIMUKU_PROXY:-}
+      ZIMUKU_SCHEDULE_ENABLED: ${ZIMUKU_SCHEDULE_ENABLED:-}
+      ZIMUKU_SCHEDULE_CRON: ${ZIMUKU_SCHEDULE_CRON:-}
+      ZIMUKU_SCHEDULE_MAX_WORKS_PER_RUN: ${ZIMUKU_SCHEDULE_MAX_WORKS_PER_RUN:-}
+      ZIMUKU_FEISHU_NOTIFY_ENABLED: ${ZIMUKU_FEISHU_NOTIFY_ENABLED:-}
+      ZIMUKU_FEISHU_WEBHOOK_URL: ${ZIMUKU_FEISHU_WEBHOOK_URL:-}
+      ZIMUKU_FEISHU_WEBHOOK_SECRET: ${ZIMUKU_FEISHU_WEBHOOK_SECRET:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped

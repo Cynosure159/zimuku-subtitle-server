@@ -399,33 +399,8 @@ class SubtitleTrashService:
     ) -> tuple[Path, Optional[ScannedFile]]:
         """根据 file_id/filename 或 subtitle_path 定位具体的字幕文件与关联媒体记录。"""
         if file_id is not None:
-            media = session.get(ScannedFile, file_id)
-            if media is None:
-                raise SubtitleNotFoundError(f"未找到媒体文件 ID: {file_id}")
-
-            video_path = Path(media.file_path)
-            subtitles = SubtitleInspectionService._find_related_subtitle_files(video_path)
-            if not subtitles:
-                raise SubtitleNotFoundError(f"媒体文件 '{media.filename}' 暂无任何关联字幕")
-
-            if filename:
-                safe_name = Path(filename).name
-                if safe_name != filename or ".." in filename or "/" in filename or "\\" in filename:
-                    raise SubtitleInvalidRequestError("filename 格式无效")
-
-                target = next((p for p in subtitles if p.name == safe_name), None)
-                if target is None:
-                    available = [p.name for p in subtitles]
-                    raise SubtitleNotFoundError(f"未找到指定字幕 '{filename}'。可用字幕: {', '.join(available)}")
-                return target, media
-            else:
-                if len(subtitles) == 1:
-                    return subtitles[0], media
-                else:
-                    available = [p.name for p in subtitles]
-                    raise SubtitleInvalidRequestError(
-                        f"存在多个关联字幕，请通过 filename 参数指定其中一个。可用字幕: {', '.join(available)}"
-                    )
+            media, _, target = SubtitleInspectionService.resolve_media_subtitle(session, file_id, filename)
+            return target, media
 
         if subtitle_path:
             clean_path = Path(subtitle_path).resolve()

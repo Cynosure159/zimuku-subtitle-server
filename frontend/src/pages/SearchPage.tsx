@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
+import { Loader2, X, Film, Tv } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { SearchResult } from '../api';
 import SearchResultRow from '../components/SearchResultRow';
-import DownloadModal from '../components/DownloadModal';
+import DownloadModal, { type DownloadTargetFile } from '../components/DownloadModal';
 import { useSubtitleSearchQuery } from '../hooks/queries';
 import { filterSearchResults, getSearchFilterLabel } from '../selectors/search';
 
@@ -27,11 +27,23 @@ export default function SearchPage() {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialQuery = searchParams.get('q') ?? '';
+  const initialFileId = searchParams.get('fileId');
+  const initialTargetFile: DownloadTargetFile | null = initialFileId
+    ? {
+        id: Number(initialFileId),
+        type: searchParams.get('type') === 'tv' ? 'tv' : 'movie',
+        title: searchParams.get('title') || initialQuery,
+        filename: searchParams.get('filename') || initialQuery,
+        season: searchParams.get('season') ? Number(searchParams.get('season')) : undefined,
+        episode: searchParams.get('episode') ? Number(searchParams.get('episode')) : undefined,
+      }
+    : null;
   const [activeFilter, setActiveFilter] = useState(t('searchFilter.all'));
   const filters = buildSearchFilters(t);
 
   const [query, setQuery] = useState(() => initialQuery);
   const [submittedQuery, setSubmittedQuery] = useState(() => initialQuery);
+  const [targetFile, setTargetFile] = useState<DownloadTargetFile | null>(() => initialTargetFile);
   const [selectedSubtitle, setSelectedSubtitle] = useState<SearchResult | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const searchQuery = useSubtitleSearchQuery(submittedQuery, {
@@ -42,11 +54,11 @@ export default function SearchPage() {
   const error = searchQuery.error?.message || '';
 
   useEffect(() => {
-    // URL q 只作为一次性入口参数消费，避免后续输入过程被地址栏状态反向覆盖。
-    if (initialQuery) {
+    // URL 参数只作为一次性入口参数消费，避免后续输入过程被地址栏状态反向覆盖。
+    if (initialQuery || initialFileId) {
       setSearchParams(new URLSearchParams(), { replace: true });
     }
-  }, [initialQuery, setSearchParams]);
+  }, [initialQuery, initialFileId, setSearchParams]);
 
   const handleSearch = (): void => {
     if (!query.trim()) return;
@@ -78,6 +90,34 @@ export default function SearchPage() {
               {t('page.search.title')}
             </h2>
           </div>
+
+          {targetFile && (
+            <div className="mx-auto max-w-3xl w-full mb-4 flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-primary/10 border border-primary/20 text-sm">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {targetFile.type === 'tv' ? (
+                  <Tv className="w-4 h-4 text-primary shrink-0" />
+                ) : (
+                  <Film className="w-4 h-4 text-primary shrink-0" />
+                )}
+                <span className="text-on-surface font-medium truncate">
+                  {targetFile.title}
+                  {targetFile.season != null && targetFile.episode != null
+                    ? ` · S${String(targetFile.season).padStart(2, '0')}E${String(targetFile.episode).padStart(2, '0')}`
+                    : ''}
+                </span>
+                <span className="text-xs text-on-surface-variant truncate hidden sm:inline">
+                  ({targetFile.filename})
+                </span>
+              </div>
+              <button
+                onClick={() => setTargetFile(null)}
+                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors shrink-0"
+                title="取消关联目标文件"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
 
           <div className="relative group mx-auto max-w-3xl w-full">
             <div className="absolute -inset-1 bg-gradient-to-r from-primary/20 to-tertiary/20 rounded-2xl blur-xl opacity-0 group-focus-within:opacity-100 transition duration-500" />
@@ -156,7 +196,12 @@ export default function SearchPage() {
         </div>
       </section>
 
-      <DownloadModal isOpen={modalOpen} onClose={handleModalClose} subtitle={selectedSubtitle} />
+      <DownloadModal
+        isOpen={modalOpen}
+        onClose={handleModalClose}
+        subtitle={selectedSubtitle}
+        targetFile={targetFile}
+      />
     </div>
   );
 }

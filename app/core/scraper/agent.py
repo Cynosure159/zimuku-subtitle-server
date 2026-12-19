@@ -4,7 +4,7 @@ import os
 import re
 import time
 import urllib.parse
-from typing import Awaitable, Callable, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 from bs4 import BeautifulSoup, Tag
@@ -84,6 +84,66 @@ class SubtitleResult:
 
 
 class ZimukuAgent:
+    # 进程级共享 OCR 引擎与按 (event_loop, base_url, proxy, timeout) 复用的 HTTP 连接池
+    _shared_ocr: Optional[SimpleOCREngine] = None
+    _shared_clients: Dict[tuple[int, str, Optional[str], float], httpx.AsyncClient] = {}
+    _shared_rate_locks: Dict[int, asyncio.Lock] = {}
+
+    @classmethod
+    def _get_shared_ocr(cls) -> SimpleOCREngine:
+        if cls._shared_ocr is None:
+            cls._shared_ocr = SimpleOCREngine()
+        return cls._shared_ocr
+
+    @classmethod
+    def _get_shared_client_and_lock(
+        cls,
+        base_url: str,
+        proxy: Optional[str],
+        timeout: float,
+        client_kwargs: Dict[str, Any],
+    ) -> tuple[httpx.AsyncClient, asyncio.Lock, bool]:
+        try:
+            loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            # 同步上下文初始化时回退为独占 client，避免跨未运行 loop 共享
+            return httpx.AsyncClient(**client_kwargs), asyncio.Lock(), True
+
+        pool_key = (loop_id, base_url, proxy, timeout)
+        shared_client = cls._shared_clients.get(pool_key)
+        if shared_client is None or shared_client.is_closed:
+            shared_client = httpx.AsyncClient(**client_kwargs)
+            cls._shared_clients[pool_key] = shared_client
+
+        rate_lock = cls._shared_rate_locks.get(loop_id)
+        if rate_lock is None:
+            rate_lock = asyncio.Lock()
+            cls._shared_rate_locks[loop_id] = rate_lock
+
+        return shared_client, rate_lock, False
+
+    @classmethod
+    async def close_shared_clients(cls) -> None:
+        try:
+            current_loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            current_loop_id = None
+
+        keys_to_close = [
+            key for key in list(cls._shared_clients.keys()) if current_loop_id is None or key[0] == current_loop_id
+        ]
+        for key in keys_to_close:
+            shared_client = cls._shared_clients.pop(key, None)
+            if shared_client is not None and not shared_client.is_closed:
+                try:
+                    await shared_client.aclose()
+                except RuntimeError:
+                    pass
+        if current_loop_id is not None:
+            cls._shared_rate_locks.pop(current_loop_id, None)
+        else:
+            cls._shared_rate_locks.clear()
+
     def __init__(
         self,
         base_url: Optional[str] = None,
@@ -105,9 +165,7 @@ class ZimukuAgent:
             "ZIMUKU_REQUEST_MIN_INTERVAL_SECONDS", DEFAULT_MIN_REQUEST_INTERVAL
         )
         self._sleep = sleep_func or asyncio.sleep
-        self._request_lock = asyncio.Lock()
         self._last_request_at = 0.0
-        self._owns_client = client is None
         self._proxy_configured = bool(actual_proxy)
 
         ua = (
@@ -115,7 +173,7 @@ class ZimukuAgent:
             "AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/120.0.0.0 Safari/537.36"
         )
-        client_kwargs = {
+        client_kwargs: Dict[str, Any] = {
             "headers": {"User-Agent": ua},
             "timeout": self.request_timeout,
             "follow_redirects": True,
@@ -123,8 +181,18 @@ class ZimukuAgent:
         if actual_proxy:
             client_kwargs["proxy"] = actual_proxy
 
-        self.client = client or httpx.AsyncClient(**client_kwargs)
-        self.ocr = SimpleOCREngine()
+        if client is not None:
+            self.client = client
+            self._request_lock = asyncio.Lock()
+            self._owns_client = False
+        else:
+            self.client, self._request_lock, self._owns_client = self._get_shared_client_and_lock(
+                self.base_url,
+                actual_proxy,
+                self.request_timeout,
+                client_kwargs,
+            )
+        self.ocr = self._get_shared_ocr()
 
     @staticmethod
     def _get_float_env(key: str, default: float) -> float:

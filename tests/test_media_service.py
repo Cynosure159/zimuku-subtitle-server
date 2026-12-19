@@ -343,3 +343,25 @@ def test_list_media_groups_reflects_allow_no_subtitle(session):
     assert by_title["Silent"]["missing_subtitle_file_count"] == 0
     assert by_title["Noisy"]["allow_no_subtitle"] is False
     assert by_title["Noisy"]["missing_subtitle_file_count"] == 1
+
+
+def test_list_media_groups_missing_count_never_negative_when_both_has_subtitle_and_allow_no_subtitle(session):
+    movie_path = MediaService.add_path(session, "/movies-both", "movie")
+    session.add(
+        ScannedFile(
+            path_id=movie_path.id,
+            type="movie",
+            file_path="/movies-both/Film/Film.2024.mkv",
+            filename="Film.2024.mkv",
+            extracted_title="Film",
+            year="2024",
+            has_subtitle=True,
+            allow_no_subtitle=True,
+        )
+    )
+    session.commit()
+
+    movies, total = MediaService.list_media_paginated(session, level="movie")
+
+    assert total == 1
+    assert movies[0]["missing_subtitle_file_count"] == 0

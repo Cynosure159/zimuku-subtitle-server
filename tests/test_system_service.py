@@ -147,15 +147,17 @@ def test_get_logs_with_content():
 
 
 def test_get_logs_line_limit():
-    """Test getting logs with line limit"""
+    """Test getting logs with line limit (large file tail read)"""
     log_file = os.environ["ZIMUKU_LOG_FILE"]
     with open(log_file, "w", encoding="utf-8") as f:
-        for i in range(20):
-            f.write(f"Line {i}\n")
+        for i in range(500):
+            f.write(f"Line {i:04d} " + ("x" * 40) + "\n")
 
     logs = SystemService.get_logs(lines=5)
 
-    assert len(logs) <= 5
+    assert len(logs) == 5
+    assert logs[0].startswith("Line 0495 ")
+    assert logs[-1].startswith("Line 0499 ")
 
 
 def test_get_stats_runtime_uses_env_overrides(session, monkeypatch):

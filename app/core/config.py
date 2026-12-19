@@ -1,5 +1,6 @@
 import logging
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -225,10 +226,24 @@ def get_storage_paths() -> StoragePaths:
 
 
 class ConfigManager:
-    """系统配置管理器，支持从数据库动态读取与更新"""
+    """系统配置管理器，支持从数据库动态读取与更新（带进程内缓存）"""
 
     _DEFAULTS = {key: definition.default for key, definition in SETTINGS_DEFINITIONS.items()}
     _DESCRIPTIONS = {key: definition.description for key, definition in SETTINGS_DEFINITIONS.items()}
+    # 缓存键包含 engine id，避免测试中 monkeypatch 切换 engine 时读到脏缓存
+    _cache: dict[tuple[int, str], Optional[str]] = {}
+    _cache_lock = threading.Lock()
+
+    @classmethod
+    def _current_engine_id(cls) -> int:
+        from ..db import session as db_session
+
+        return id(db_session.engine)
+
+    @classmethod
+    def clear_cache(cls) -> None:
+        with cls._cache_lock:
+            cls._cache.clear()
 
     @classmethod
     def _load_setting(cls, key: str) -> Optional[Setting]:
@@ -239,21 +254,41 @@ class ConfigManager:
             return session.exec(statement).first()
 
     @classmethod
+    def _get_cached_db_value(cls, key: str) -> tuple[bool, Optional[str]]:
+        """返回 (has_record, value)。读库失败时抛异常由调用方降级。"""
+        cache_key = (cls._current_engine_id(), key)
+        with cls._cache_lock:
+            if cache_key in cls._cache:
+                cached = cls._cache[cache_key]
+                return (cached is not None), cached
+
+        setting = cls._load_setting(key)
+        db_value = setting.value if setting is not None else None
+        with cls._cache_lock:
+            cls._cache[cache_key] = db_value
+        return (setting is not None), db_value
+
+    @classmethod
     def get(cls, key: str, default: Any = None) -> str:
-        """获取配置"""
+        """获取配置：优先数据库非空值；数据库缺失或为空串时回退环境变量，最后回退默认值。"""
         if key in PATH_ENV_MAP:
             return cls.get_path(key)
 
+        has_record = False
+        db_value: Optional[str] = None
         try:
-            setting = cls._load_setting(key)
-            if setting:
-                return setting.value
+            has_record, db_value = cls._get_cached_db_value(key)
+            if has_record and db_value:
+                return db_value
         except Exception as e:
             logger.error(f"从数据库读取配置出错 ({key}): {e}")
 
         env_val = os.getenv(f"ZIMUKU_{key.upper()}")
         if env_val:
             return env_val
+
+        if has_record and db_value is not None:
+            return db_value
 
         return default if default is not None else cls._DEFAULTS.get(key, "")
 
@@ -280,7 +315,11 @@ class ConfigManager:
             session.add(setting)
             session.commit()
             session.refresh(setting)
-            return setting
+
+        cache_key = (cls._current_engine_id(), key)
+        with cls._cache_lock:
+            cls._cache[cache_key] = setting.value
+        return setting
 
     @classmethod
     def list_settings(cls) -> list[Setting]:
@@ -323,9 +362,9 @@ class ConfigManager:
             return _ensure_directory(derived_paths[key])
 
         try:
-            setting = cls._load_setting(key)
-            if setting and setting.value:
-                return _ensure_directory(cls.normalize_value(key, setting.value))
+            has_record, db_value = cls._get_cached_db_value(key)
+            if has_record and db_value:
+                return _ensure_directory(cls.normalize_value(key, db_value))
         except Exception as e:
             logger.error("从数据库读取路径配置出错 (%s): %s", key, e)
 
@@ -414,14 +453,29 @@ class ConfigManager:
 
     @classmethod
     def default_settings(cls) -> list[Setting]:
-        return [
-            Setting(
-                key=definition.key,
-                value=definition.default,
-                description=definition.description,
+        defaults: list[Setting] = []
+        for definition in SETTINGS_DEFINITIONS.values():
+            value = definition.default
+            env_val = os.getenv(f"ZIMUKU_{definition.key.upper()}")
+            if env_val:
+                try:
+                    value = cls.normalize_value(definition.key, env_val)
+                except ValueError as exc:
+                    logger.warning(
+                        "环境变量 ZIMUKU_%s=%r 校验失败，回退默认值 %r: %s",
+                        definition.key.upper(),
+                        env_val,
+                        definition.default,
+                        exc,
+                    )
+            defaults.append(
+                Setting(
+                    key=definition.key,
+                    value=value,
+                    description=definition.description,
+                )
             )
-            for definition in SETTINGS_DEFINITIONS.values()
-        ]
+        return defaults
 
 
 # 预定义的辅助函数

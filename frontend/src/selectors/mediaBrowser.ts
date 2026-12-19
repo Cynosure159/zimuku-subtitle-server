@@ -83,9 +83,11 @@ export function buildSidebarItem(
   group: MovieGroup | TvGroup,
   metadata?: MediaMetadata
 ): SidebarItem {
-  // 侧栏展示优先走 metadata/NFO，保证海报、标题、年份与详情卡片口径一致。
-  const posterUrl = metadata?.poster_path ? getMediaPosterUrl(metadata.poster_path) : null;
-  const displayTitle = metadata?.nfo_data?.title || group.title;
+  // 优先走显式 metadata/NFO，其次直接复用扫描阶段落库的 posterPath / nfoTitle，
+  // 避免卡片墙加载时对全量作品发起 N+1 次 /media/metadata 请求。
+  const resolvedPosterPath = metadata?.poster_path ?? group.posterPath;
+  const posterUrl = resolvedPosterPath ? getMediaPosterUrl(resolvedPosterPath) : null;
+  const displayTitle = metadata?.nfo_data?.title || group.nfoTitle || group.title;
   const year = metadata?.nfo_data?.year ?? group.year;
 
   return {
